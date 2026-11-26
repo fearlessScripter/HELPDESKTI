@@ -5,6 +5,17 @@ $rol = $session->get('rol');
 $idUsuario = (int)$session->get('id_usuario');
 $pageTitle = $pageTitle ?? 'Inicio';
 
+// El técnico ve su nivel de soporte en su propio perfil. Se lee de la base
+// (no de la sesión) para que un cambio hecho por el administrador se refleje
+// al recargar. Administrador y Solicitante no tienen nivel.
+$nivelSoporte = null;
+if ($rol === 'Técnico') {
+    $filaNivel = (new \App\Models\UsuarioModel())->select('nivel_soporte')->find($idUsuario);
+    if ($filaNivel !== null) {
+        $nivelSoporte = (int)($filaNivel['nivel_soporte'] ?? 1);
+    }
+}
+
 $notifModel = new \App\Models\NotificacionModel();
 
 // Cargar notificaciones dinámicas si no vienen inyectadas
@@ -51,6 +62,9 @@ $ultimoIdNotif = $notifModel->getUltimoId($idUsuario);
                 <div class="text-end">
                     <div class="user-name">
                         <?= esc($nombre) ?>
+                        <?php if ($nivelSoporte !== null): ?>
+                            <span class="badge bg-primary ms-1" title="Nivel de soporte">N<?= $nivelSoporte ?></span>
+                        <?php endif; ?>
                     </div>
                     <div class="user-role">
                         <?= esc($rol) ?>
@@ -62,7 +76,11 @@ $ultimoIdNotif = $notifModel->getUltimoId($idUsuario);
             <ul class="dropdown-menu dropdown-menu-end shadow" style="min-width: 240px;">
                 <li>
                     <span class="dropdown-item-text">
-                        <strong><?= esc($nombre) ?></strong><br>
+                        <strong><?= esc($nombre) ?></strong>
+                        <?php if ($nivelSoporte !== null): ?>
+                            <span class="badge bg-primary ms-1" title="Nivel de soporte">N<?= $nivelSoporte ?></span>
+                        <?php endif; ?>
+                        <br>
                         <small class="text-muted"><?= esc($rol) ?></small>
                     </span>
                 </li>

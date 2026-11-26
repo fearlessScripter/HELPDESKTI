@@ -70,7 +70,7 @@ $this->setVar('topbar', ['pageTitle' => 'Mis Tickets']);
                             </td>
                             <?php if (isset($rol) && $rol === 'Técnico'): ?>
                                 <td><?= esc($t['solicitante_nombre']) ?></td>
-                                <td><?= esc($t['asunto']) ?></td>
+                                <td><span class="asunto-resumen" title="<?= esc($t['asunto']) ?>"><?= esc($t['asunto']) ?></span></td>
                                 <td>
                                     <?= badge_prioridad($t['prioridad_nombre'], (int)$t['sla_minutos']) ?>
                                 </td>
@@ -89,7 +89,7 @@ $this->setVar('topbar', ['pageTitle' => 'Mis Tickets']);
                                     <?= sla_restante_html($t) ?>
                                 </td>
                             <?php else: ?>
-                                <td><?= esc($t['asunto']) ?></td>
+                                <td><span class="asunto-resumen" title="<?= esc($t['asunto']) ?>"><?= esc($t['asunto']) ?></span></td>
                                 <td><?= esc(fecha_hora($t['fecha_creacion'])) ?></td>
                                 <td>
                                     <?php if ($t['estado_nombre'] === 'Pendiente'): ?>

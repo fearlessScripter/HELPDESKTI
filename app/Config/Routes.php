@@ -27,7 +27,11 @@ $routes->get('/tickets/detalles', 'Tickets::detalles');
 // Tickets: Acciones del Ciclo de Vida
 $routes->post('/tickets/crear', 'Tickets::crear');
 $routes->post('/tickets/asignar', 'Tickets::asignar');
-$routes->post('/tickets/reasignar', 'Tickets::reasignar');
+$routes->post('/tickets/asignar-automatico', 'Tickets::asignarAutomatico');
+$routes->get('/tickets/asignacion-automatica', 'Tickets::asignacionAutomatica');
+$routes->post('/tickets/asignar-pendientes', 'Tickets::asignarPendientes');
+$routes->post('/tickets/escalar', 'Tickets::escalar');
+$routes->post('/tickets/escalar-proveedor', 'Tickets::escalarProveedor');
 $routes->post('/tickets/resolver', 'Tickets::resolver');
 $routes->post('/tickets/cerrar', 'Tickets::cerrar');
 
@@ -35,6 +39,12 @@ $routes->post('/tickets/cerrar', 'Tickets::cerrar');
 $routes->get('/base-conocimientos', 'BaseConocimientos::index');
 $routes->post('/base-conocimientos/crear', 'BaseConocimientos::crear');
 $routes->post('/base-conocimientos/actualizar', 'BaseConocimientos::actualizar');
+
+// Problemas frecuentes (autoservicio N0)
+$routes->get('/problemas-frecuentes', 'ProblemasFrecuentes::index');
+$routes->get('/problemas-frecuentes/ver/(:num)', 'ProblemasFrecuentes::ver/$1');
+$routes->get('/problemas-frecuentes/sugerencias', 'ProblemasFrecuentes::sugerencias');
+$routes->post('/problemas-frecuentes/resuelto', 'ProblemasFrecuentes::resuelto');
 
 // Perfil (preferencias del usuario conectado)
 $routes->post('/perfil/tema', 'Perfil::tema');

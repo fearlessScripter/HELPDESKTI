@@ -72,7 +72,7 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio Técnico']);
                         <tr>
                             <td class="fw-bold">#<?= esc($mt['codigo_ticket'] ?? 'TK-' . $mt['id_ticket']) ?></td>
                             <td><?= esc($mt['solicitante_nombre']) ?></td>
-                            <td><?= esc($mt['asunto']) ?></td>
+                            <td><span class="asunto-resumen" title="<?= esc($mt['asunto']) ?>"><?= esc($mt['asunto']) ?></span></td>
                             <td>
                                 <?= badge_prioridad($mt['prioridad_nombre'], (int)$mt['sla_minutos']) ?>
                             </td>

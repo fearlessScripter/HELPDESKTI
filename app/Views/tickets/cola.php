@@ -25,8 +25,17 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Sin Asignar']);
 
         <!-- BUSCADOR Y FILTROS -->
 
-        <?= view('layout/filtros_tickets', ['campos' => ['area', 'prioridad', 'fechas'], 'ordenes' => ['prioridad', 'antiguos', 'recientes']]) ?>
+        <?= view('layout/filtros_tickets', ['campos' => ['area', 'prioridad', 'nivel', 'fechas'], 'ordenes' => ['prioridad', 'antiguos', 'recientes']]) ?>
 
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+            <span class="text-muted small">
+                <i class="bi bi-inbox me-1"></i> Tickets Pendientes sin técnico asignado.
+            </span>
+            <a href="<?= base_url('/tickets/asignacion-automatica') ?>" class="btn btn-outline-primary btn-sm fw-semibold">
+                <svg class="icono-workflow me-1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg> Asignación automática
+            </a>
+        </div>
 
 
 
@@ -46,7 +55,11 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Sin Asignar']);
 
                         <th>Solicitante</th>
 
+                        <th>Asunto</th>
+
                         <th>Área Afectada</th>
+
+                        <th class="text-center">Nivel</th>
 
                         <th>Prioridad (SLA)</th>
 
@@ -70,7 +83,13 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Sin Asignar']);
                                 <?= esc($t['solicitante_nombre']) ?>
                             </td>
                             <td>
+                                <span class="asunto-resumen" title="<?= esc($t['asunto']) ?>"><?= esc($t['asunto']) ?></span>
+                            </td>
+                            <td>
                                 <?= esc($t['area_nombre']) ?>
+                            </td>
+                            <td class="text-center">
+                                <span class="badge bg-primary">N<?= (int)($t['nivel_actual'] ?? 1) ?></span>
                             </td>
                             <td>
                                 <?= badge_prioridad($t['prioridad_nombre'], (int)$t['sla_minutos']) ?>
@@ -102,19 +121,24 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Sin Asignar']);
                                                 <div class="modal-body">
                                                     <p class="mb-2"><strong>Asunto:</strong> <?= esc($t['asunto']) ?></p>
                                                     <p class="text-muted small mb-3"><strong>Área:</strong> <?= esc($t['area_nombre']) ?> | <strong>Prioridad:</strong> <?= badge_prioridad($t['prioridad_nombre'], (int)$t['sla_minutos']) ?></p>
-                                                    
+
                                                     <label class="form-label fw-bold">Seleccionar Técnico Encargado <span class="text-danger">*</span></label>
                                                     <select class="form-select" name="id_tecnico" required>
                                                         <option value="" selected disabled>Selecciona un técnico...</option>
                                                         <?php if (!empty($tecnicos)): ?>
                                                             <?php foreach ($tecnicos as $tec): ?>
-                                                                <option value="<?= esc($tec['id_usuario']) ?>">
-                                                                    <?= esc($tec['nombre_completo']) ?> (<?= esc($tec['area'] ?? 'Soporte TI') ?>)
+                                                                <option value="<?= esc($tec['id_usuario']) ?>" <?= (int)($tec['nivel_soporte'] ?? 1) !== (int)($t['nivel_actual'] ?? 1) ? 'disabled' : '' ?>>
+                                                                    <?= esc($tec['nombre_completo']) ?> · N<?= (int)($tec['nivel_soporte'] ?? 1) ?><?= (int)($tec['disponible'] ?? 1) !== 1 ? ' · No disponible' : '' ?>
                                                                 </option>
                                                             <?php endforeach; ?>
                                                         <?php endif; ?>
                                                     </select>
-                                                    <div class="form-text">Al asignar, el ticket pasará inmediatamente al estado <strong>En Proceso</strong>.</div>
+                                                    <div class="form-text">Solo se muestran los técnicos del nivel del ticket (N<?= (int)($t['nivel_actual'] ?? 1) ?>). Al asignar, el ticket pasa a <strong>En Proceso</strong>.</div>
+
+                                                    <div class="mt-3">
+                                                        <label class="form-label small fw-semibold text-muted mb-1">Motivo (opcional)</label>
+                                                        <input type="text" class="form-control form-control-sm" name="motivo" maxlength="255" placeholder="Ej: especialidad del técnico">
+                                                    </div>
                                                 </div>
                                                 <div class="modal-footer">
                                                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -129,7 +153,7 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Sin Asignar']);
                         </tr>
                         <?php endforeach; ?>
                     <?php else: ?>
-                        <?= view('layout/sin_resultados', ['columnas' => 5, 'mensaje' => 'No hay tickets pendientes en la cola en este momento.']) ?>
+                        <?= view('layout/sin_resultados', ['columnas' => 7, 'mensaje' => 'No hay tickets pendientes en la cola en este momento.']) ?>
                     <?php endif; ?>
                 </tbody>
 

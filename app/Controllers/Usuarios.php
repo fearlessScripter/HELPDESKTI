@@ -41,6 +41,7 @@ class Usuarios extends BaseController
         $filtros = [
             'q'          => trim((string)$this->request->getGet('q')),
             'id_rol'     => (int)$this->request->getGet('id_rol'),
+            'nivel'      => in_array((int)$this->request->getGet('nivel'), [1, 2, 3], true) ? (int)$this->request->getGet('nivel') : 0,
             'id_area'    => (string)$this->request->getGet('id_area'),
             'estado'     => in_array($this->request->getGet('estado'), ['activo', 'inactivo'], true) ? $this->request->getGet('estado') : '',
             'por_pagina' => $this->porPaginaGet(),
@@ -60,6 +61,9 @@ class Usuarios extends BaseController
         }
         if ($filtros['id_rol']) {
             $query->where('usuarios.id_rol', $filtros['id_rol']);
+        }
+        if ($filtros['nivel']) {
+            $query->where('usuarios.nivel_soporte', $filtros['nivel']);
         }
         if ($filtros['id_area'] === 'sin') {
             $query->where('usuarios.id_area IS NULL');
@@ -82,6 +86,9 @@ class Usuarios extends BaseController
             'pager'          => $this->usuarioModel->pager,
             'filtros'        => $filtros,
             'areas'          => $this->areaModel->getActivas(),
+            'cargas'         => (new TicketModel())->cargaPorTecnico(),
+            'enProceso'      => (new TicketModel())->conteoEnProcesoPorTecnico(),
+            'capacidadNivel' => config(\Config\Enrutamiento::class)->capacidadPorNivel,
             'notificaciones' => $this->notifModel->getPorUsuario($idUsuario, 5),
             'conteoNoLeidas' => $this->notifModel->getConteoNoLeidas($idUsuario),
         ];
@@ -99,6 +106,9 @@ class Usuarios extends BaseController
         $password       = (string)$this->request->getPost('password');
         $idRol          = (int)$this->request->getPost('id_rol');
         $idArea         = (int)$this->request->getPost('id_area');
+        $nivelSoporte   = (int)$this->request->getPost('nivel_soporte');
+        $capacidadRaw   = trim((string)$this->request->getPost('capacidad_maxima'));
+        $disponible     = (string)$this->request->getPost('disponible') === '0' ? 0 : 1;
 
         if (empty($nombreCompleto) || empty($correo) || empty($password) || empty($idRol)) {
             $session->setFlashdata('error', 'Todos los campos obligatorios deben ser completados.');
@@ -108,6 +118,21 @@ class Usuarios extends BaseController
         if (!filter_var($correo, FILTER_VALIDATE_EMAIL) || !in_array($idRol, [1, 2, 3], true)) {
             $session->setFlashdata('error', 'El correo o el rol indicado no es válido.');
             return redirect()->back();
+        }
+
+        if ($idRol === 2) {
+            if (!in_array($nivelSoporte, [1, 2, 3], true)) {
+                $session->setFlashdata('error', 'El nivel de soporte del técnico debe ser N1, N2 o N3.');
+                return redirect()->back();
+            }
+            if ($capacidadRaw !== '' && (!ctype_digit($capacidadRaw) || (int)$capacidadRaw < 1 || (int)$capacidadRaw > 255)) {
+                $session->setFlashdata('error', 'La capacidad máxima debe ser un número entre 1 y 255, o quedar vacía para usar la del nivel.');
+                return redirect()->back();
+            }
+        } else {
+            $nivelSoporte = 1;
+            $capacidadRaw = '';
+            $disponible   = 1;
         }
 
         if (strlen($password) < 6) {
@@ -123,13 +148,16 @@ class Usuarios extends BaseController
 
         $now = date('Y-m-d H:i:s');
         $this->usuarioModel->insert([
-            'id_rol'          => $idRol,
-            'id_area'         => !empty($idArea) ? $idArea : null,
-            'nombre_completo' => $nombreCompleto,
-            'correo'          => $correo,
-            'password_hash'   => hash('sha256', $password),
-            'estado'          => 'activo',
-            'fecha_creacion'  => $now,
+            'id_rol'           => $idRol,
+            'id_area'          => !empty($idArea) ? $idArea : null,
+            'nivel_soporte'    => $nivelSoporte,
+            'capacidad_maxima' => $capacidadRaw !== '' ? (int)$capacidadRaw : null,
+            'disponible'       => $disponible,
+            'nombre_completo'  => $nombreCompleto,
+            'correo'           => $correo,
+            'password_hash'    => hash('sha256', $password),
+            'estado'           => 'activo',
+            'fecha_creacion'   => $now,
         ]);
 
         $session->setFlashdata('success', "Usuario {$nombreCompleto} creado exitosamente.");
@@ -149,6 +177,9 @@ class Usuarios extends BaseController
         $correo         = trim((string)$this->request->getPost('correo'));
         $idRol          = (int)$this->request->getPost('id_rol');
         $idArea         = (int)$this->request->getPost('id_area');
+        $nivelSoporte   = (int)$this->request->getPost('nivel_soporte');
+        $capacidadRaw   = trim((string)$this->request->getPost('capacidad_maxima'));
+        $disponible     = (string)$this->request->getPost('disponible') === '0' ? 0 : 1;
 
         $usuario = $this->usuarioModel->find($id);
         if (!$usuario) {
@@ -178,14 +209,44 @@ class Usuarios extends BaseController
             return redirect()->back();
         }
 
+        if ($idRol === 2) {
+            if (!in_array($nivelSoporte, [1, 2, 3], true)) {
+                $session->setFlashdata('error', 'El nivel de soporte del técnico debe ser N1, N2 o N3.');
+                return redirect()->back();
+            }
+            if ($capacidadRaw !== '' && (!ctype_digit($capacidadRaw) || (int)$capacidadRaw < 1 || (int)$capacidadRaw > 255)) {
+                $session->setFlashdata('error', 'La capacidad máxima debe ser un número entre 1 y 255, o quedar vacía para usar la del nivel.');
+                return redirect()->back();
+            }
+
+            // El nivel no puede cambiar mientras el técnico tenga tickets En Proceso:
+            // quedaría un ticket asignado a un técnico de otro nivel.
+            $nivelActual = (int)($usuario['nivel_soporte'] ?? 1);
+            if ($nivelSoporte !== $nivelActual && ($pendientes = $this->ticketsEnProceso($id)) > 0) {
+                $session->setFlashdata('error', "No se puede cambiar el nivel de {$nombreCompleto}: tiene {$pendientes} ticket(s) En Proceso en N{$nivelActual}. Escálalos o reasígnalos primero.");
+                return redirect()->back();
+            }
+        } else {
+            $nivelSoporte = 1;
+            $capacidadRaw = '';
+            $disponible   = 1;
+        }
+
         $this->usuarioModel->update($id, [
-            'nombre_completo' => $nombreCompleto,
-            'correo'          => $correo,
-            'id_rol'          => $idRol,
-            'id_area'         => $idArea ?: null,
+            'nombre_completo'  => $nombreCompleto,
+            'correo'           => $correo,
+            'id_rol'           => $idRol,
+            'id_area'          => $idArea ?: null,
+            'nivel_soporte'    => $nivelSoporte,
+            'capacidad_maxima' => $capacidadRaw !== '' ? (int)$capacidadRaw : null,
+            'disponible'       => $disponible,
         ]);
 
-        $session->setFlashdata('success', "Datos de {$nombreCompleto} actualizados correctamente.");
+        $mensaje = "Datos de {$nombreCompleto} actualizados correctamente.";
+        if ($idRol === 2 && $disponible === 0 && ($pendientes = $this->ticketsEnProceso($id)) > 0) {
+            $mensaje .= " Quedó marcado como No disponible con {$pendientes} ticket(s) En Proceso: reasígnalos con el botón \"Asignar\".";
+        }
+        $session->setFlashdata('success', $mensaje);
         return redirect()->back();
     }
 

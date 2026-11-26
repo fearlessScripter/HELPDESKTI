@@ -46,6 +46,12 @@ $this->setVar('topbar', ['pageTitle' => 'Nuevo Ticket']);
                                     <label class="form-label fw-bold" for="asunto">Asunto breve <span class="text-danger">*</span></label>
                                     <input type="text" class="form-control" id="asunto" name="asunto" placeholder="Ej: No me enciende el computador o no tengo internet" required maxlength="200" aria-describedby="ayudaAsunto">
                                     <div class="form-text" id="ayudaAsunto">Máximo 200 caracteres. Los detalles van en la descripción.</div>
+
+                                    <!-- Sugerencias de autoservicio (N0) mientras escribe el asunto -->
+                                    <div id="sugerenciasKb" class="mt-2 d-none">
+                                        <div class="small text-muted mb-1"><i class="bi bi-lightbulb me-1"></i> Quizás ya está resuelto:</div>
+                                        <div class="list-group list-group-flush" id="listaSugerencias"></div>
+                                    </div>
                                 </div>
 
                                 <!--
@@ -93,4 +99,66 @@ $this->setVar('topbar', ['pageTitle' => 'Nuevo Ticket']);
             </div>
         </div>
     </div>
+<?= $this->endSection() ?>
+
+<?= $this->section('scripts') ?>
+<script>
+// Sugerencias de autoservicio (N0): al escribir el asunto se buscan artículos
+// públicos relacionados. El usuario puede abrirlos antes de enviar el ticket.
+(function () {
+    var input = document.getElementById('asunto');
+    var caja  = document.getElementById('sugerenciasKb');
+    var lista = document.getElementById('listaSugerencias');
+    if (!input || !caja || !lista) return;
+
+    var temporizador = null;
+    var ultimaConsulta = '';
+
+    function limpiar() {
+        lista.innerHTML = '';
+        caja.classList.add('d-none');
+    }
+
+    function pintar(items) {
+        lista.innerHTML = '';
+        if (!items.length) {
+            caja.classList.add('d-none');
+            return;
+        }
+        items.forEach(function (it) {
+            var a = document.createElement('a');
+            a.href = it.url;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            a.className = 'list-group-item list-group-item-action py-2 small';
+            a.innerHTML = '<span class="badge bg-primary me-2">' + it.codigo + '</span>';
+            a.appendChild(document.createTextNode(it.titulo));
+            lista.appendChild(a);
+        });
+        caja.classList.remove('d-none');
+    }
+
+    input.addEventListener('input', function () {
+        var q = input.value.trim();
+        clearTimeout(temporizador);
+
+        if (q.length < 3) {
+            ultimaConsulta = '';
+            limpiar();
+            return;
+        }
+
+        temporizador = setTimeout(function () {
+            if (q === ultimaConsulta) return;
+            ultimaConsulta = q;
+            fetch('<?= base_url('/problemas-frecuentes/sugerencias') ?>?q=' + encodeURIComponent(q), {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            })
+                .then(function (r) { return r.ok ? r.json() : { sugerencias: [] }; })
+                .then(function (data) { pintar(data.sugerencias || []); })
+                .catch(limpiar);
+        }, 300);
+    });
+})();
+</script>
 <?= $this->endSection() ?>

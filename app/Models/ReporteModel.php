@@ -15,7 +15,9 @@ use CodeIgniter\Database\BaseBuilder;
  *  - OLA (acuerdo operativo interno): el administrador debe asignar el ticket dentro del
  *    OLA_PORCENTAJE % del tiempo de SLA de su prioridad (Urgente 24 h -> 6 h, Alta 2 días -> 12 h,
  *    Media 3 días -> 18 h, Baja 5 días -> 30 h).
- *  - Escalados: tickets que fueron reasignados a otro técnico al menos una vez.
+ *  - Escalados: tickets que subieron de nivel al menos una vez (ticket_asignaciones.tipo = 'escalamiento').
+ *  - OLA por nivel: cada registro de asignación tiene su propio plazo (40/35/25 % del SLA
+ *    según el nivel), con tope en el vencimiento del SLA del ticket.
  */
 class ReporteModel
 {
@@ -122,15 +124,213 @@ class ReporteModel
     }
 
     /**
-     * Tickets reasignados al menos una vez (escalados).
+     * Tickets escalados al menos una vez (subieron de nivel).
      */
     public function escalados(array $f): int
     {
         $b = $this->db->table('tickets t')
             ->select('COUNT(DISTINCT t.id_ticket) AS n', false)
-            ->join('historial_tickets h', "h.id_ticket = t.id_ticket AND h.accion = 'Ticket Reasignado'");
+            ->join('ticket_asignaciones a', "a.id_ticket = t.id_ticket AND a.tipo = 'escalamiento'");
 
         return (int)($this->aplicarFiltros($b, $f)->get()->getRow()->n ?? 0);
+    }
+
+    /**
+     * Distribución de tickets por nivel actual (N1-N3).
+     *
+     * @return list<array{nivel:int, total:int, resueltos:int, abiertos:int}>
+     */
+    public function porNivel(array $f): array
+    {
+        $b = $this->db->table('tickets t')
+            ->select('t.nivel_actual AS nivel, COUNT(*) AS total,
+                      SUM(t.id_estado IN (3, 4)) AS resueltos,
+                      SUM(t.id_estado IN (1, 2)) AS abiertos', false)
+            ->groupBy('t.nivel_actual');
+
+        $conteos = [];
+        foreach ($this->aplicarFiltros($b, $f)->get()->getResultArray() as $fila) {
+            $conteos[(int)$fila['nivel']] = $fila;
+        }
+
+        $filas = [];
+        foreach ([1, 2, 3] as $n) {
+            $d = $conteos[$n] ?? null;
+            $filas[] = [
+                'nivel'     => $n,
+                'total'     => (int)($d['total'] ?? 0),
+                'resueltos' => (int)($d['resueltos'] ?? 0),
+                'abiertos'  => (int)($d['abiertos'] ?? 0),
+            ];
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Cumplimiento del OLA por nivel, medido en cada registro de asignación.
+     *
+     * Se evalúan las asignaciones cerradas y las abiertas cuyo plazo ya venció.
+     *
+     * @return list<array{nivel:int, evaluados:int, cumplidos:int, porcentaje:?int, porcentaje_ola:int}>
+     */
+    public function olaPorNivel(array $f): array
+    {
+        $config = config(\Config\Enrutamiento::class);
+        $ahora  = time();
+
+        $b = $this->db->table('ticket_asignaciones a')
+            ->select('a.nivel, a.fecha_inicio, a.fecha_fin, t.fecha_vencimiento_sla,
+                      p.tiempo_sla_minutos, t.id_area_afectada, t.id_prioridad, t.fecha_creacion')
+            ->join('tickets t', 't.id_ticket = a.id_ticket')
+            ->join('prioridades p', 'p.id_prioridad = t.id_prioridad', 'left');
+
+        if (!empty($f['desde'])) {
+            $b->where('t.fecha_creacion >=', $f['desde'] . ' 00:00:00');
+        }
+        if (!empty($f['hasta'])) {
+            $b->where('t.fecha_creacion <=', $f['hasta'] . ' 23:59:59');
+        }
+        if (!empty($f['id_area'])) {
+            $b->where('t.id_area_afectada', $f['id_area']);
+        }
+        if (!empty($f['id_tecnico'])) {
+            $b->where('a.id_tecnico', $f['id_tecnico']);
+        }
+        if (!empty($f['id_prioridad'])) {
+            $b->where('t.id_prioridad', $f['id_prioridad']);
+        }
+
+        $acumulado = [];
+        foreach ($b->get()->getResultArray() as $fila) {
+            $nivel = (int)$fila['nivel'];
+            $pct   = (int)$config->porcentajeOla($nivel);
+            $sla   = (int)($fila['tiempo_sla_minutos'] ?? 0);
+            if ($pct <= 0 || $sla <= 0 || empty($fila['fecha_inicio'])) {
+                continue;
+            }
+
+            $inicio = strtotime($fila['fecha_inicio']);
+            if ($inicio === false) {
+                continue;
+            }
+
+            $limite = $inicio + (int)round($sla * 60 * $pct / 100);
+            if (!empty($fila['fecha_vencimiento_sla'])) {
+                $finSla = strtotime($fila['fecha_vencimiento_sla']);
+                if ($finSla !== false && $finSla < $limite) {
+                    $limite = $finSla;
+                }
+            }
+
+            if (!empty($fila['fecha_fin'])) {
+                $fin        = strtotime($fila['fecha_fin']);
+                $evaluado   = true;
+                $cumplido   = $fin !== false && $fin <= $limite;
+            } elseif ($ahora > $limite) {
+                $evaluado   = true;
+                $cumplido   = false;
+            } else {
+                continue; // asignación vigente y aún dentro de plazo
+            }
+
+            if (!$evaluado) {
+                continue;
+            }
+
+            $acumulado[$nivel]['evaluados'] = ($acumulado[$nivel]['evaluados'] ?? 0) + 1;
+            $acumulado[$nivel]['cumplidos'] = ($acumulado[$nivel]['cumplidos'] ?? 0) + ($cumplido ? 1 : 0);
+        }
+
+        $filas = [];
+        foreach ([1, 2, 3] as $n) {
+            $ev = (int)($acumulado[$n]['evaluados'] ?? 0);
+            $cu = (int)($acumulado[$n]['cumplidos'] ?? 0);
+            $filas[] = [
+                'nivel'          => $n,
+                'evaluados'      => $ev,
+                'cumplidos'      => $cu,
+                'porcentaje'     => $ev ? (int)round($cu / $ev * 100) : null,
+                'porcentaje_ola' => (int)$config->porcentajeOla($n),
+            ];
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Ocupación actual de los técnicos activos (carga ponderada / capacidad).
+     *
+     * @return list<array>
+     */
+    public function ocupacionTecnicos(): array
+    {
+        $config = config(\Config\Enrutamiento::class);
+
+        $cargas = [];
+        $filas  = $this->db->table('tickets')
+            ->select('id_tecnico_asignado, id_prioridad')
+            ->where('id_estado', 2) // En Proceso
+            ->where('id_tecnico_asignado IS NOT NULL', null, false)
+            ->get()->getResultArray();
+        foreach ($filas as $fila) {
+            $id = (int)$fila['id_tecnico_asignado'];
+            $cargas[$id] = ($cargas[$id] ?? 0) + $config->pesoPrioridad((int)$fila['id_prioridad']);
+        }
+
+        $tecnicos = $this->db->table('usuarios')
+            ->select('id_usuario, nombre_completo, nivel_soporte, capacidad_maxima, disponible')
+            ->where('id_rol', 2)
+            ->where('estado', 'activo')
+            ->orderBy('nivel_soporte', 'ASC')
+            ->orderBy('nombre_completo', 'ASC')
+            ->get()->getResultArray();
+
+        $resultado = [];
+        foreach ($tecnicos as $tec) {
+            $nivel     = (int)($tec['nivel_soporte'] ?? 1);
+            $capacidad = $config->capacidadTecnico(
+                $nivel,
+                $tec['capacidad_maxima'] !== null ? (int)$tec['capacidad_maxima'] : null
+            );
+            $carga = $cargas[(int)$tec['id_usuario']] ?? 0;
+
+            $resultado[] = [
+                'nombre'      => $tec['nombre_completo'],
+                'nivel'       => $nivel,
+                'disponible'  => (int)($tec['disponible'] ?? 1) === 1,
+                'carga'       => $carga,
+                'capacidad'   => $capacidad,
+                'ocupacion'   => $capacidad > 0 ? (int)round($carga / $capacidad * 100) : 100,
+            ];
+        }
+
+        usort($resultado, static fn ($a, $b) => $b['ocupacion'] <=> $a['ocupacion']);
+        return $resultado;
+    }
+
+    /**
+     * Atenciones resueltas por autoservicio (N0) en el período.
+     *
+     * @return array{total:int, usuarios:int}
+     */
+    public function resumenN0(array $f): array
+    {
+        $b = $this->db->table('atenciones_n0 n');
+        if (!empty($f['desde'])) {
+            $b->where('n.fecha >=', $f['desde'] . ' 00:00:00');
+        }
+        if (!empty($f['hasta'])) {
+            $b->where('n.fecha <=', $f['hasta'] . ' 23:59:59');
+        }
+
+        $r = $b->select('COUNT(*) AS total, COUNT(DISTINCT n.id_usuario) AS usuarios', false)
+            ->get()->getRowArray() ?? [];
+
+        return [
+            'total'    => (int)($r['total'] ?? 0),
+            'usuarios' => (int)($r['usuarios'] ?? 0),
+        ];
     }
 
     /**

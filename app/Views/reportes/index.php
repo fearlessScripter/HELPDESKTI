@@ -298,7 +298,7 @@ $this->setVar('topbar', [
                         <div>
                             <div class="kpi-titulo text-muted text-uppercase fw-bold mb-1">Tickets Escalados</div>
                             <h3 class="fw-bold mb-0"><?= $r['escalados'] ?></h3>
-                            <div class="small text-muted">Reasignados a otro técnico</div>
+                            <div class="small text-muted">Subieron de nivel por escalamiento</div>
                         </div>
                     </div>
                 </div>
@@ -384,6 +384,156 @@ $this->setVar('topbar', [
                     </table>
                 </div>
                 <div class="small text-muted mt-2"><strong>Tiempo de trabajo del técnico:</strong> promedio desde que se le asigna el ticket hasta que registra la solución. (El <em>tiempo total de resolución</em> de arriba cuenta desde la creación del ticket, incluyendo la espera de asignación.)</div>
+            </div>
+        </div>
+
+        <!-- Soporte por niveles (N0-N3) -->
+        <div class="row g-4 mb-4">
+            <div class="col-lg-6">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <h5 class="fw-bold mb-1">Tickets por Nivel de Soporte</h5>
+                        <p class="small text-muted mb-3">
+                            Escalados: <strong><?= $r['escalados'] ?></strong> de <?= $r['total'] ?>
+                            (<?= $r['total'] ? round($r['escalados'] / $r['total'] * 100) : 0 ?>%).
+                            Todo ticket entra por N1 y solo sube por escalamiento del técnico dueño.
+                        </p>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead class="text-muted small">
+                                    <tr>
+                                        <th>Nivel</th>
+                                        <th class="text-center">Total</th>
+                                        <th class="text-center">Abiertos</th>
+                                        <th class="text-center">Resueltos</th>
+                                        <th class="text-center">% del total</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($porNivel as $n): ?>
+                                    <tr>
+                                        <td><span class="badge bg-primary">N<?= $n['nivel'] ?></span></td>
+                                        <td class="text-center fw-semibold"><?= $n['total'] ?></td>
+                                        <td class="text-center"><?= $n['abiertos'] ?></td>
+                                        <td class="text-center"><?= $n['resueltos'] ?></td>
+                                        <td class="text-center"><?= $r['total'] ? round($n['total'] / $r['total'] * 100) : 0 ?>%</td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <h5 class="fw-bold mb-1">OLA por Nivel (por asignación)</h5>
+                        <p class="small text-muted mb-3">
+                            Cada paso por un nivel tiene su propio plazo: N1
+                            <?= (int)config(\Config\Enrutamiento::class)->porcentajeOla(1) ?>%,
+                            N2 <?= (int)config(\Config\Enrutamiento::class)->porcentajeOla(2) ?>%,
+                            N3 <?= (int)config(\Config\Enrutamiento::class)->porcentajeOla(3) ?>% del SLA,
+                            con tope en el vencimiento del ticket.
+                        </p>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead class="text-muted small">
+                                    <tr>
+                                        <th>Nivel</th>
+                                        <th class="text-center">Plazo</th>
+                                        <th class="text-center">Evaluados</th>
+                                        <th class="text-center">Cumplidos</th>
+                                        <th class="text-center">Cumplimiento</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($olaNivel as $o): ?>
+                                    <?php [$clsOlaNivel, $icoOlaNivel, $txtOlaNivel] = $estadoCumplimiento($o['porcentaje'] !== null ? (float)$o['porcentaje'] : null, $metaOla); ?>
+                                    <tr>
+                                        <td><span class="badge bg-primary">N<?= $o['nivel'] ?></span></td>
+                                        <td class="text-center"><?= $o['porcentaje_ola'] ?>%</td>
+                                        <td class="text-center"><?= $o['evaluados'] ?></td>
+                                        <td class="text-center"><?= $o['cumplidos'] ?></td>
+                                        <td class="text-center <?= $clsOlaNivel ?>" title="<?= $txtOlaNivel ?>">
+                                            <i class="bi <?= $icoOlaNivel ?>"></i>
+                                            <?= $o['porcentaje'] !== null ? $o['porcentaje'] . '%' : 'Sin datos' ?>
+                                        </td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Ocupación de técnicos y autoservicio N0 -->
+        <div class="row g-4 mb-4">
+            <div class="col-lg-8">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <h5 class="fw-bold mb-1">Ocupación Actual de Técnicos</h5>
+                        <p class="small text-muted mb-3">Carga ponderada de sus tickets En Proceso sobre la capacidad de su nivel.</p>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead class="text-muted small">
+                                    <tr>
+                                        <th>Técnico</th>
+                                        <th class="text-center">Nivel</th>
+                                        <th class="text-center">Disponible</th>
+                                        <th class="text-center">Carga / Capacidad</th>
+                                        <th class="text-center">Ocupación</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php if (!empty($ocupacion)): ?>
+                                        <?php foreach ($ocupacion as $o): ?>
+                                        <?php $pctOcup = (int)$o['ocupacion']; ?>
+                                        <tr>
+                                            <td class="fw-semibold"><?= esc($o['nombre']) ?></td>
+                                            <td class="text-center"><span class="badge bg-primary">N<?= (int)$o['nivel'] ?></span></td>
+                                            <td class="text-center">
+                                                <?= $o['disponible'] ? '<span class="badge bg-success">Sí</span>' : '<span class="badge bg-secondary">No</span>' ?>
+                                            </td>
+                                            <td class="text-center"><?= (int)$o['carga'] ?> / <?= (int)$o['capacidad'] ?></td>
+                                            <td class="text-center">
+                                                <span class="fw-semibold <?= $pctOcup >= 100 ? 'text-danger' : ($pctOcup >= 75 ? 'text-warning-emphasis' : 'text-success') ?>"><?= $pctOcup ?>%</span>
+                                            </td>
+                                        </tr>
+                                        <?php endforeach; ?>
+                                    <?php else: ?>
+                                        <tr><td colspan="5" class="text-center text-muted py-3">No hay técnicos activos.</td></tr>
+                                    <?php endif; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-4">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <h5 class="fw-bold mb-1">Autoservicio N0</h5>
+                        <p class="small text-muted mb-3">Problemas resueltos con artículos públicos, sin crear ticket.</p>
+                        <div class="display-5 fw-bold text-primary"><?= (int)$n0['total'] ?></div>
+                        <div class="small text-muted mb-3">atención(es) N0 en el período</div>
+                        <div class="d-flex justify-content-between small border-top pt-2">
+                            <span class="text-muted">Usuarios distintos</span>
+                            <span class="fw-semibold"><?= (int)$n0['usuarios'] ?></span>
+                        </div>
+                        <div class="d-flex justify-content-between small">
+                            <span class="text-muted">Tickets creados</span>
+                            <span class="fw-semibold"><?= $r['total'] ?></span>
+                        </div>
+                        <?php $totalAtenciones = (int)$n0['total'] + (int)$r['total']; ?>
+                        <div class="d-flex justify-content-between small">
+                            <span class="text-muted">% resuelto en N0</span>
+                            <span class="fw-semibold"><?= $totalAtenciones ? round($n0['total'] / $totalAtenciones * 100) : 0 ?>%</span>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
 

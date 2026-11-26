@@ -102,6 +102,11 @@ $this->setVar('topbar', ['pageTitle' => 'Documentación Técnica']);
                                     <button class="accordion-button <?= $index === 0 ? '' : 'collapsed' ?> fw-bold bg-white" type="button" data-bs-toggle="collapse" data-bs-target="#colapso<?= $art['id_solucion'] ?>">
                                         <span class="badge bg-primary me-2"><?= esc($art['codigo_solucion']) ?></span>
                                         <?= esc($art['titulo']) ?>
+                                        <?php if (!empty($art['es_publico'])): ?>
+                                            <span class="badge bg-success ms-2">Público</span>
+                                        <?php else: ?>
+                                            <span class="badge bg-secondary ms-2">Privado</span>
+                                        <?php endif; ?>
                                     </button>
                                 </h2>
                                 <div id="colapso<?= $art['id_solucion'] ?>" class="accordion-collapse collapse <?= $index === 0 ? 'show' : '' ?>" data-bs-parent="#accordionConocimientos">
@@ -132,7 +137,8 @@ $this->setVar('topbar', ['pageTitle' => 'Documentación Técnica']);
                                                     data-id="<?= esc($art['id_solucion']) ?>"
                                                     data-codigo="<?= esc($art['codigo_solucion']) ?>"
                                                     data-titulo="<?= esc($art['titulo']) ?>"
-                                                    data-contenido="<?= esc($art['contenido']) ?>">
+                                                    data-contenido="<?= esc($art['contenido']) ?>"
+                                                    data-es-publico="<?= !empty($art['es_publico']) ? '1' : '0' ?>">
                                                 <i class="bi bi-pencil me-1"></i> Modificar
                                             </button>
                                         </div>
@@ -181,6 +187,18 @@ $this->setVar('topbar', ['pageTitle' => 'Documentación Técnica']);
                         <label class="form-label fw-bold">Procedimiento de Solución <span class="text-danger">*</span></label>
                         <textarea class="form-control" name="contenido" rows="6" placeholder="Detalla paso a paso la solución comprobada..." required></textarea>
                     </div>
+                    <?php if (isset($rol) && $rol === 'Administrador'): ?>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" name="es_publico" value="1" id="nuevaEsPublico">
+                        <label class="form-check-label" for="nuevaEsPublico">
+                            Visible para solicitantes en <strong>Problemas frecuentes</strong> (autoservicio N0)
+                        </label>
+                    </div>
+                    <?php else: ?>
+                    <p class="small text-muted mb-0">
+                        <i class="bi bi-lock me-1"></i> El artículo quedará privado. Solo un administrador puede publicarlo en autoservicio.
+                    </p>
+                    <?php endif; ?>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -212,6 +230,12 @@ $this->setVar('topbar', ['pageTitle' => 'Documentación Técnica']);
                         <label class="form-label fw-bold" for="editContenido">Procedimiento de Solución <span class="text-danger">*</span></label>
                         <textarea class="form-control" name="contenido" id="editContenido" rows="8" required></textarea>
                     </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" name="es_publico" value="1" id="editEsPublico">
+                        <label class="form-check-label" for="editEsPublico">
+                            Visible para solicitantes en <strong>Problemas frecuentes</strong> (autoservicio N0)
+                        </label>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -235,6 +259,8 @@ document.addEventListener('click', function (e) {
     document.getElementById('editCodigo').textContent = btn.dataset.codigo;
     document.getElementById('editTitulo').value = btn.dataset.titulo;
     document.getElementById('editContenido').value = btn.dataset.contenido;
+    var pub = document.getElementById('editEsPublico');
+    if (pub) pub.checked = btn.dataset.esPublico === '1';
 });
 </script>
 <?= $this->endSection() ?>

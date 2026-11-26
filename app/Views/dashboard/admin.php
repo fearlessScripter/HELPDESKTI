@@ -102,7 +102,7 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio Administrador']);
                         <tr>
                             <td class="fw-bold">#<?= esc($tr['codigo_ticket'] ?? 'TK-' . $tr['id_ticket']) ?></td>
                             <td><?= esc($tr['solicitante_nombre']) ?></td>
-                            <td><?= esc($tr['asunto']) ?></td>
+                            <td><span class="asunto-resumen" title="<?= esc($tr['asunto']) ?>"><?= esc($tr['asunto']) ?></span></td>
                             <td><?= esc($tr['area_nombre']) ?></td>
                             <td>
                                 <?= badge_prioridad($tr['prioridad_nombre'], (int)$tr['sla_minutos']) ?>

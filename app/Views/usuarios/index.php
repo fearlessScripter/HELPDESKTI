@@ -16,7 +16,7 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
 <?= $this->section('contenido') ?>
 
     <div class="content">
-        <?php $numFiltrosPanel = ($filtros['id_rol'] ? 1 : 0) + ($filtros['id_area'] !== '' ? 1 : 0) + ($filtros['estado'] !== '' ? 1 : 0); ?>
+        <?php $numFiltrosPanel = ($filtros['id_rol'] ? 1 : 0) + ($filtros['nivel'] ? 1 : 0) + ($filtros['id_area'] !== '' ? 1 : 0) + ($filtros['estado'] !== '' ? 1 : 0); ?>
         <form id="filtrosForm" method="get" action="<?= current_url() ?>" class="mb-4">
             <input type="hidden" name="por_pagina" value="<?= esc($filtros['por_pagina']) ?>">
 
@@ -43,7 +43,7 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
             <div class="collapse <?= $numFiltrosPanel ? 'show' : '' ?>" id="panelFiltros">
             <div class="card card-body border-0 shadow-sm mt-3">
             <div class="row g-3">
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label small fw-semibold text-muted mb-1">Rol</label>
                     <select name="id_rol" class="form-select form-select-sm">
                         <option value="">Todos</option>
@@ -52,7 +52,16 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold text-muted mb-1">Nivel de soporte</label>
+                    <select name="nivel" class="form-select form-select-sm">
+                        <option value="">Todos</option>
+                        <option value="1" <?= (int)$filtros['nivel'] === 1 ? 'selected' : '' ?>>N1</option>
+                        <option value="2" <?= (int)$filtros['nivel'] === 2 ? 'selected' : '' ?>>N2</option>
+                        <option value="3" <?= (int)$filtros['nivel'] === 3 ? 'selected' : '' ?>>N3</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
                     <label class="form-label small fw-semibold text-muted mb-1">Área</label>
                     <select name="id_area" class="form-select form-select-sm">
                         <option value="">Todas</option>
@@ -62,7 +71,7 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label small fw-semibold text-muted mb-1">Estado</label>
                     <select name="estado" class="form-select form-select-sm">
                         <option value="">Todos</option>
@@ -88,6 +97,7 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                         <th>Nombre</th>
                         <th>Correo Electrónico</th>
                         <th>Rol del Sistema</th>
+                        <th class="text-center">Nivel / Carga</th>
                         <th>Área / Departamento</th>
                         <th class="text-center">Estado</th>
                         <th class="text-center">Acciones</th>
@@ -101,11 +111,33 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                             <td class="text-muted"><?= esc($u['correo']) ?></td>
                             <td>
                                 <?php if ($u['id_rol'] == 1): ?>
-                                    <span class="badge bg-dark">Administrador</span>
+                                    <span class="badge bg-warning text-dark">Administrador</span>
                                 <?php elseif ($u['id_rol'] == 2): ?>
-                                    <span class="badge bg-info text-dark">Técnico</span>
+                                    <span class="badge bg-info text-white">Técnico</span>
                                 <?php else: ?>
                                     <span class="badge bg-secondary">Solicitante</span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="text-center">
+                                <?php if ((int)$u['id_rol'] === 2): ?>
+                                    <?php
+                                        $nivelTec = (int)($u['nivel_soporte'] ?? 1);
+                                        $carga    = (int)($cargas[$u['id_usuario']] ?? 0);
+                                        $cap      = (int)($u['capacidad_maxima'] ?? 0);
+                                        if ($cap <= 0) {
+                                            $cap = (int)($capacidadNivel[$nivelTec] ?? 20);
+                                        }
+                                        $ocupacion = $cap > 0 ? min(100, (int)round($carga / $cap * 100)) : 100;
+                                    ?>
+                                    <span class="badge bg-primary">N<?= $nivelTec ?></span>
+                                    <span class="badge <?= (int)$u['disponible'] === 1 ? 'bg-success' : 'bg-secondary' ?>">
+                                        <?= (int)$u['disponible'] === 1 ? 'Disponible' : 'No disponible' ?>
+                                    </span>
+                                    <div class="small text-muted mt-1" title="Carga ponderada / capacidad">
+                                        Carga <?= $carga ?>/<?= $cap ?> (<?= $ocupacion ?>%)
+                                    </div>
+                                <?php else: ?>
+                                    <span class="text-muted">—</span>
                                 <?php endif; ?>
                             </td>
                             <td><?= esc($u['area_nombre'] ?? 'Sin asignar') ?></td>
@@ -129,6 +161,10 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                                             <button type="button" class="dropdown-item btn-editar" <?= $datos ?>
                                                     data-correo="<?= esc($u['correo']) ?>" data-rol="<?= esc($u['id_rol']) ?>"
                                                     data-area="<?= esc($u['id_area'] ?? '') ?>" data-yo="<?= $esYo ? '1' : '0' ?>"
+                                                    data-nivel="<?= esc($u['nivel_soporte'] ?? 1) ?>"
+                                                    data-capacidad="<?= esc($u['capacidad_maxima'] ?? '') ?>"
+                                                    data-disponible="<?= esc($u['disponible'] ?? 1) ?>"
+                                                    data-proceso="<?= (int)($enProceso[$u['id_usuario']] ?? 0) ?>"
                                                     data-bs-toggle="modal" data-bs-target="#editarUsuarioModal">
                                                 <i class="bi bi-pencil me-2 text-primary"></i> Editar datos
                                             </button>
@@ -164,7 +200,7 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                         <?php endforeach; ?>
                     <?php else: ?>
                         <tr>
-                            <td colspan="6" class="text-center py-4 text-muted">No se encontraron usuarios con los filtros aplicados.</td>
+                            <td colspan="7" class="text-center py-4 text-muted">No se encontraron usuarios con los filtros aplicados.</td>
                         </tr>
                     <?php endif; ?>
                 </tbody>
@@ -219,6 +255,31 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                             <?php endif; ?>
                         </select>
                     </div>
+                    <div class="mb-4 d-none" id="nuevoCamposTecnico">
+                        <div class="row g-3">
+                            <div class="col-sm-6">
+                                <label for="nuevoNivel" class="form-label fw-semibold">Nivel de soporte</label>
+                                <select class="form-select" id="nuevoNivel" name="nivel_soporte">
+                                    <option value="1">N1 · Soporte Inicial</option>
+                                    <option value="2">N2 · Soporte Técnico nivel medio</option>
+                                    <option value="3">N3 · Ingeniero</option>
+                                </select>
+                            </div>
+                            <div class="col-sm-6">
+                                <label for="nuevaCapacidad" class="form-label fw-semibold">Capacidad máxima</label>
+                                <input type="number" class="form-control" id="nuevaCapacidad" name="capacidad_maxima"
+                                       min="1" max="255" placeholder="Vacío = la del nivel">
+                                <div class="form-text">Unidades de carga ponderada.</div>
+                            </div>
+                            <div class="col-12">
+                                <label for="nuevoDisponible" class="form-label fw-semibold">Disponibilidad</label>
+                                <select class="form-select" id="nuevoDisponible" name="disponible">
+                                    <option value="1">Disponible</option>
+                                    <option value="0">No disponible (ausente, vacaciones)</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
                     <div class="d-grid gap-2 d-md-flex justify-content-md-end">
                         <button type="button" class="btn btn-light fw-bold" data-bs-dismiss="modal">Cancelar</button>
                         <button type="submit" class="btn btn-primary fw-bold">Crear Usuario</button>
@@ -266,6 +327,31 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                                 <option value="<?= esc($a['id_area']) ?>"><?= esc($a['nombre']) ?></option>
                             <?php endforeach; ?>
                         </select>
+                    </div>
+                    <div class="mt-3 d-none" id="editCamposTecnico">
+                        <div class="row g-3">
+                            <div class="col-sm-6">
+                                <label for="editNivel" class="form-label fw-semibold">Nivel de soporte</label>
+                                <select class="form-select" id="editNivel" name="nivel_soporte">
+                                    <option value="1">N1 · Soporte Inicial</option>
+                                    <option value="2">N2 · Soporte técnico medio</option>
+                                    <option value="3">N3 · Ingeniero</option>
+                                </select>
+                            </div>
+                            <div class="col-sm-6">
+                                <label for="editCapacidad" class="form-label fw-semibold">Capacidad máxima</label>
+                                <input type="number" class="form-control" id="editCapacidad" name="capacidad_maxima"
+                                       min="1" max="255" placeholder="Vacío = la del nivel">
+                            </div>
+                            <div class="col-12">
+                                <label for="editDisponible" class="form-label fw-semibold">Disponibilidad</label>
+                                <select class="form-select" id="editDisponible" name="disponible">
+                                    <option value="1">Disponible</option>
+                                    <option value="0">No disponible (ausente, vacaciones)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="alert alert-warning small mt-3 mb-0 d-none" id="editProcesoAviso"></div>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -345,6 +431,37 @@ function alHacerClic(selector, accion) {
     });
 }
 
+// Los campos de nivel, capacidad y disponibilidad solo aplican al rol Técnico.
+function alternarCamposTecnico(selectRol, bloque) {
+    var esTecnico = document.getElementById(selectRol).value === '2';
+    var contenedor = document.getElementById(bloque);
+    contenedor.classList.toggle('d-none', !esTecnico);
+    if (!esTecnico) {
+        contenedor.querySelector('select[name="nivel_soporte"]').value = '1';
+        contenedor.querySelector('input[name="capacidad_maxima"]').value = '';
+        contenedor.querySelector('select[name="disponible"]').value = '1';
+    }
+}
+
+var procesoActual = 0;
+function actualizarAvisoProceso(cantidad) {
+    procesoActual = cantidad;
+    var aviso = document.getElementById('editProcesoAviso');
+    var noDisponible = document.getElementById('editDisponible').value === '0';
+    aviso.classList.toggle('d-none', !(noDisponible && cantidad > 0));
+    aviso.textContent = 'Este técnico tiene ' + cantidad + ' ticket(s) En Proceso. Al marcarlo No disponible no se moverán solos: deberás asignarlos manualmente con el botón "Asignar".';
+}
+
+document.getElementById('nuevoRol').addEventListener('change', function () {
+    alternarCamposTecnico('nuevoRol', 'nuevoCamposTecnico');
+});
+document.getElementById('editRol').addEventListener('change', function () {
+    alternarCamposTecnico('editRol', 'editCamposTecnico');
+});
+document.getElementById('editDisponible').addEventListener('change', function () {
+    actualizarAvisoProceso(procesoActual);
+});
+
 alHacerClic('.btn-editar', function (btn) {
     var esYo = btn.dataset.yo === '1';
     document.getElementById('editId').value = btn.dataset.id;
@@ -352,6 +469,11 @@ alHacerClic('.btn-editar', function (btn) {
     document.getElementById('editCorreo').value = btn.dataset.correo;
     document.getElementById('editRol').value = btn.dataset.rol;
     document.getElementById('editArea').value = btn.dataset.area;
+    document.getElementById('editNivel').value = btn.dataset.nivel || '1';
+    document.getElementById('editCapacidad').value = btn.dataset.capacidad || '';
+    document.getElementById('editDisponible').value = btn.dataset.disponible === '0' ? '0' : '1';
+    actualizarAvisoProceso(parseInt(btn.dataset.proceso, 10) || 0);
+    alternarCamposTecnico('editRol', 'editCamposTecnico');
     // Un select deshabilitado no se envía, así que se bloquea con estilo + aviso y el servidor lo valida
     document.getElementById('editRol').style.pointerEvents = esYo ? 'none' : '';
     document.getElementById('editRol').classList.toggle('bg-light', esYo);

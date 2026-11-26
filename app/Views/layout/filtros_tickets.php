@@ -26,11 +26,15 @@ $buscarNombre = static function (array $lista, string $clave, $valor): string {
     return '';
 };
 
+// Los niveles son internos: el chip solo aparece en listados que muestran ese filtro
+$verNivel = in_array('nivel', $campos, true);
+
 $activos = [];
 if (!empty($f['q']))            $activos['q'] = 'Búsqueda: "' . $f['q'] . '"';
 if (!empty($f['id_estado']))    $activos['id_estado'] = 'Estado: ' . $buscarNombre($estados ?? [], 'id_estado', $f['id_estado']);
 if (!empty($f['id_area']))      $activos['id_area'] = 'Área: ' . $buscarNombre($areas ?? [], 'id_area', $f['id_area']);
 if (!empty($f['id_prioridad'])) $activos['id_prioridad'] = 'Prioridad: ' . $buscarNombre($prioridades ?? [], 'id_prioridad', $f['id_prioridad']);
+if ($verNivel && !empty($f['nivel'])) $activos['nivel'] = 'Nivel: N' . (int)$f['nivel'];
 if (($f['id_tecnico'] ?? '') === 'sin') {
     $activos['id_tecnico'] = 'Técnico: Sin asignar';
 } elseif (!empty($f['id_tecnico'])) {
@@ -114,6 +118,18 @@ $sinParametro = static function (string $param) use ($accion): string {
                         <option value="">Todas</option>
                         <?php foreach ($prioridades ?? [] as $p): ?>
                             <option value="<?= esc($p['id_prioridad']) ?>" <?= (int)($f['id_prioridad'] ?? 0) === (int)$p['id_prioridad'] ? 'selected' : '' ?>><?= esc($p['nombre']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <?php endif; ?>
+
+                <?php if (in_array('nivel', $campos, true)): ?>
+                <div class="col-md-3 col-sm-6">
+                    <label class="form-label small fw-semibold text-muted mb-1">Nivel de soporte</label>
+                    <select name="nivel" class="form-select form-select-sm">
+                        <option value="">Todos</option>
+                        <?php foreach ([1, 2, 3] as $n): ?>
+                            <option value="<?= $n ?>" <?= (int)($f['nivel'] ?? 0) === $n ? 'selected' : '' ?>>N<?= $n ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>

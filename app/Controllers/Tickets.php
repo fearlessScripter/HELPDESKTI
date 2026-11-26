@@ -10,7 +10,10 @@ use App\Models\NotificacionModel;
 use App\Models\BaseConocimientoModel;
 use App\Models\EstadoTicketModel;
 use App\Models\PrioridadModel;
+use App\Models\TicketAsignacionModel;
+use App\Models\TicketProveedorModel;
 use App\Libraries\Notificador;
+use App\Libraries\AsignadorTickets;
 
 class Tickets extends BaseController
 {
@@ -21,6 +24,9 @@ class Tickets extends BaseController
     protected NotificacionModel $notificacionModel;
     protected BaseConocimientoModel $kbModel;
     protected Notificador $notificador;
+    protected AsignadorTickets $asignador;
+    protected TicketAsignacionModel $asignacionModel;
+    protected TicketProveedorModel $proveedorModel;
 
     public function __construct()
     {
@@ -31,6 +37,9 @@ class Tickets extends BaseController
         $this->historialModel    = new HistorialTicketModel();
         $this->notificacionModel = new NotificacionModel();
         $this->kbModel           = new BaseConocimientoModel();
+        $this->asignador         = new AsignadorTickets($this->ticketModel, $this->usuarioModel, $this->notificador);
+        $this->asignacionModel   = new TicketAsignacionModel();
+        $this->proveedorModel    = new TicketProveedorModel();
     }
 
     private function getSessionData()
@@ -71,6 +80,7 @@ class Tickets extends BaseController
             'id_area'      => (int)$this->request->getGet('id_area'),
             'id_prioridad' => (int)$this->request->getGet('id_prioridad'),
             'id_tecnico'   => $tecnico === 'sin' ? 'sin' : (int)$tecnico,
+            'nivel'        => in_array((int)$this->request->getGet('nivel'), [1, 2, 3], true) ? (int)$this->request->getGet('nivel') : 0,
             'sla'          => in_array($sla, ['vencido', 'en_plazo'], true) ? $sla : '',
             'desde'        => $this->fechaGet('desde'),
             'hasta'        => $this->fechaGet('hasta'),
@@ -189,6 +199,7 @@ class Tickets extends BaseController
                 'nivel_urgencia'        => $urgencia,
                 'id_prioridad'          => $idPrioridad,
                 'id_estado'             => 1, // Pendiente
+                'nivel_actual'          => 1, // Todo ticket entra por N1
                 'asunto'                => $asunto,
                 'descripcion'           => $desc,
                 'solucion_aplicada'     => null,
@@ -256,9 +267,11 @@ class Tickets extends BaseController
 
         $filtros = $this->leerFiltros();
         if ($data['rol'] === 'Solicitante') {
-            // El solicitante no trabaja con SLA ni ve la prioridad (tampoco escribiéndolos en la URL)
+            // El solicitante no trabaja con SLA, prioridad ni niveles internos
+            // (tampoco escribiéndolos en la URL).
             $filtros['sla']          = '';
             $filtros['id_prioridad'] = 0;
+            $filtros['nivel']        = 0;
             if (!in_array($filtros['orden'], ['recientes', 'antiguos'], true)) {
                 $filtros['orden'] = '';
             }
@@ -311,6 +324,29 @@ class Tickets extends BaseController
         $data['historial'] = $this->historialModel->getHistorialPorTicket((int)$ticket['id_ticket']);
         $data['tecnicos']  = $this->usuarioModel->getTecnicos();
 
+        // Trazabilidad por nivel (solo Administrador) y casos con proveedor (N4)
+        $data['asignaciones'] = [];
+        if ($data['rol'] === 'Administrador') {
+            $data['asignaciones'] = $this->asignacionModel
+                ->select('ticket_asignaciones.*, usuarios.nombre_completo AS tecnico_nombre, accion.nombre_completo AS accion_nombre')
+                ->join('usuarios', 'usuarios.id_usuario = ticket_asignaciones.id_tecnico')
+                ->join('usuarios AS accion', 'accion.id_usuario = ticket_asignaciones.id_usuario_accion', 'left')
+                ->where('ticket_asignaciones.id_ticket', (int)$ticket['id_ticket'])
+                ->orderBy('ticket_asignaciones.fecha_inicio', 'ASC')
+                ->orderBy('ticket_asignaciones.id_asignacion', 'ASC')
+                ->findAll();
+        }
+
+        $data['proveedores'] = [];
+        if (in_array($data['rol'], ['Administrador', 'Técnico'], true)) {
+            $data['proveedores'] = $this->proveedorModel
+                ->select('ticket_proveedores.*, usuarios.nombre_completo AS usuario_nombre')
+                ->join('usuarios', 'usuarios.id_usuario = ticket_proveedores.id_usuario', 'left')
+                ->where('id_ticket', (int)$ticket['id_ticket'])
+                ->orderBy('fecha', 'ASC')
+                ->findAll();
+        }
+
         // El solicitante no ve la prioridad: se quita del registro "Ticket creado con prioridad x como estaba antes"
         // (el historial guardado no cambia, el administrador y el técnico lo siguen viendo completo)
         if ($data['rol'] === 'Solicitante') {
@@ -334,135 +370,266 @@ class Tickets extends BaseController
 
         $idTicket  = (int)$this->request->getPost('id_ticket');
         $idTecnico = (int)$this->request->getPost('id_tecnico');
+        $motivo    = trim((string)$this->request->getPost('motivo'));
 
-        $ticket  = $this->ticketModel->find($idTicket);
-        $tecnico = $this->getTecnicoValido($idTecnico);
-
-        if (!$ticket || !$tecnico) {
-            session()->setFlashdata('error', 'Ticket o técnico no válido.');
-            return redirect()->back();
-        }
-
-        if (!in_array((int)$ticket['id_estado'], [1, 2], true)) {
-            session()->setFlashdata('error', 'Solo se pueden asignar tickets en estado Pendiente o En Proceso.');
-            return redirect()->back();
-        }
-
-        // Si ya tenía técnico, se trata como una reasignación
-        if (!empty($ticket['id_tecnico_asignado'])) {
-            return $this->aplicarReasignacion($data, $ticket, $tecnico, '');
-        }
-
-        $now = date('Y-m-d H:i:s');
-        $this->ticketModel->update($idTicket, [
-            'id_tecnico_asignado' => $idTecnico,
-            'id_estado'           => 2, // En Proceso
-            'fecha_asignacion'    => $now,
-        ]);
-
-        $this->historialModel->registrarAccion(
+        $resultado = $this->asignador->asignar(
             $idTicket,
-            $data['id_usuario'],
-            'Ticket Asignado',
-            "Asignado al técnico {$tecnico['nombre_completo']}. Estado cambiado a En Proceso."
-        );
-
-        $this->notificador->enviar(
             $idTecnico,
-            "Se te asignó el ticket #{$ticket['codigo_ticket']}: {$ticket['asunto']}",
-            'asignacion',
-            $idTicket
+            $data['id_usuario'],
+            $motivo !== '' ? $motivo : null
         );
 
-        $this->notificador->enviar(
-            (int)$ticket['id_solicitante'],
-            "Tu ticket #{$ticket['codigo_ticket']} ahora está En Proceso, asignado a {$tecnico['nombre_completo']}.",
-            'info',
-            $idTicket
+        if (!$resultado['ok']) {
+            session()->setFlashdata('error', $resultado['mensaje']);
+            return redirect()->back();
+        }
+
+        $this->asignador->notificarAsignacion(
+            $resultado['ticket'],
+            (int)$resultado['tecnico']['id_usuario'],
+            $resultado['anterior']
         );
 
-        session()->setFlashdata('success', "Ticket asignado exitosamente a {$tecnico['nombre_completo']}.");
+        session()->setFlashdata('success', $resultado['mensaje']);
         return redirect()->back();
     }
 
     /**
-     * Devuelve el usuario solo si es un técnico activo.
+     * Asignación automática de un ticket (botón del administrador).
      */
-    private function getTecnicoValido(int $idTecnico): ?array
+    public function asignarAutomatico()
     {
-        $tecnico = $this->usuarioModel->find($idTecnico);
-        if (!$tecnico || (int)$tecnico['id_rol'] !== 2 || $tecnico['estado'] !== 'activo') {
-            return null;
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+        if ($data['rol'] !== 'Administrador') {
+            session()->setFlashdata('error', 'Solo los administradores pueden asignar tickets.');
+            return redirect()->to('/dashboard');
         }
-        return $tecnico;
+
+        $idTicket = (int)$this->request->getPost('id_ticket');
+        $resultado = $this->asignador->asignarAutomatico($idTicket, $data['id_usuario']);
+
+        if ($resultado['ok']) {
+            $this->asignador->notificarAsignacion(
+                $resultado['ticket'],
+                (int)$resultado['tecnico']['id_usuario'],
+                $resultado['anterior']
+            );
+            session()->setFlashdata('success', $resultado['mensaje']);
+        } else {
+            if (($resultado['motivo'] ?? '') === 'sin_candidatos' && !empty($resultado['ticket'])) {
+                $this->notificador->enviarAAdministradores(
+                    "Asignación automática: no hay técnicos disponibles para el ticket #{$resultado['ticket']['codigo_ticket']}.",
+                    'alerta',
+                    (int)$resultado['ticket']['id_ticket']
+                );
+            }
+            session()->setFlashdata('error', $resultado['mensaje']);
+        }
+
+        return redirect()->back();
     }
 
-    private function aplicarReasignacion(array $data, array $ticket, array $tecnico, string $motivo)
+    /**
+     * Vista previa (sin cambios en la base) de la asignación automática masiva.
+     */
+    public function asignacionAutomatica()
     {
-        $idTicket  = (int)$ticket['id_ticket'];
-        $idTecnico = (int)$tecnico['id_usuario'];
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+        if ($data['rol'] !== 'Administrador') return redirect()->to('/dashboard');
 
-        if ((int)$ticket['id_tecnico_asignado'] === $idTecnico) {
-            session()->setFlashdata('error', "El ticket ya está asignado a {$tecnico['nombre_completo']}.");
+        $nivel = (int)$this->request->getGet('nivel');
+        $nivel = in_array($nivel, [1, 2, 3], true) ? $nivel : null;
+
+        $data['nivel']  = $nivel;
+        $data['previa'] = $this->asignador->vistaPreviaPendientes($nivel);
+        $data['candidatosPorNivel'] = [
+            1 => $this->asignador->candidatos(1),
+            2 => $this->asignador->candidatos(2),
+            3 => $this->asignador->candidatos(3),
+        ];
+
+        return view('tickets/asignacion_automatica', $data);
+    }
+
+    /**
+     * Ejecuta la asignación automática masiva de los tickets Pendientes sin técnico.
+     */
+    public function asignarPendientes()
+    {
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+        if ($data['rol'] !== 'Administrador') return redirect()->to('/dashboard');
+
+        $nivel = (int)$this->request->getPost('nivel');
+        $nivel = in_array($nivel, [1, 2, 3], true) ? $nivel : null;
+
+        $resultado = $this->asignador->asignarPendientes($data['id_usuario'], false, $nivel);
+
+        $mensaje = "Asignación automática: {$resultado['asignados']} ticket(s) asignado(s).";
+        if ($resultado['sin_candidatos'] > 0) {
+            $mensaje .= " {$resultado['sin_candidatos']} quedaron Pendientes por falta de técnicos disponibles.";
+        }
+        if ($resultado['errores'] > 0) {
+            $mensaje .= " {$resultado['errores']} no se pudieron asignar.";
+        }
+        session()->setFlashdata($resultado['errores'] > 0 ? 'error' : 'success', $mensaje);
+
+        return redirect()->to('/tickets/cola');
+    }
+
+    /**
+     * Escalamiento de nivel: SOLO el técnico dueño del ticket, de a un nivel por vez.
+     * Al escalar, el ticket pasa al mejor técnico disponible del nuevo nivel; si no
+     * hay ninguno, queda Pendiente y se avisa a los administradores.
+     */
+    public function escalar()
+    {
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+
+        if ($data['rol'] !== 'Técnico') {
+            session()->setFlashdata('error', 'Solo el técnico asignado puede escalar el ticket.');
             return redirect()->back();
         }
 
-        $this->ticketModel->update($idTicket, [
-            'id_tecnico_asignado' => $idTecnico,
+        $idTicket = (int)$this->request->getPost('id_ticket');
+        $motivo   = trim((string)$this->request->getPost('motivo'));
+        $ticket   = $this->ticketModel->find($idTicket);
+
+        if (!$ticket) {
+            session()->setFlashdata('error', 'Ticket no encontrado.');
+            return redirect()->back();
+        }
+        if ((int)$ticket['id_estado'] !== 2) {
+            session()->setFlashdata('error', 'Solo se puede escalar un ticket En Proceso.');
+            return redirect()->back();
+        }
+        if ((int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
+            session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede escalarlo.');
+            return redirect()->back();
+        }
+
+        $nivel = (int)($ticket['nivel_actual'] ?? 1);
+        if ($nivel >= 3) {
+            session()->setFlashdata('error', 'El ticket ya está en N3. Para involucrar al proveedor usa "Escalar a proveedor".');
+            return redirect()->back();
+        }
+
+        // Solo escala quien realmente pertenece al nivel actual del ticket.
+        $tecnicoDuenio = $this->usuarioModel->find($data['id_usuario']);
+        if ($tecnicoDuenio === null || (int)($tecnicoDuenio['nivel_soporte'] ?? 1) !== $nivel) {
+            session()->setFlashdata('error', 'Tu nivel de soporte no coincide con el nivel actual del ticket: no puedes escalarlo.');
+            return redirect()->back();
+        }
+
+        $nuevoNivel = $nivel + 1;
+
+        // Sube el nivel del ticket (el único cambio de nivel permitido)
+        $this->ticketModel->update($idTicket, ['nivel_actual' => $nuevoNivel]);
+
+        $this->historialModel->registrarAccion(
+            $idTicket,
+            $data['id_usuario'],
+            'Ticket Escalado',
+            "Escalado de N{$nivel} a N{$nuevoNivel} por el técnico {$data['nombre']}."
+                . ($motivo !== '' ? " Motivo: {$motivo}" : '')
+        );
+
+        // Asignación automática en el nuevo nivel
+        $resultado = $this->asignador->asignarAutomatico(
+            $idTicket,
+            $data['id_usuario'],
+            $motivo !== '' ? $motivo : "Escalamiento a N{$nuevoNivel}",
+            'escalamiento'
+        );
+
+        if ($resultado['ok']) {
+            $this->asignador->notificarAsignacion(
+                $resultado['ticket'],
+                (int)$resultado['tecnico']['id_usuario'],
+                $resultado['anterior']
+            );
+            session()->setFlashdata('success', "Ticket escalado a N{$nuevoNivel} y asignado a {$resultado['tecnico']['nombre_completo']}.");
+        } elseif (($resultado['motivo'] ?? '') === 'sin_candidatos') {
+            $this->notificador->enviarAAdministradores(
+                "El ticket #{$ticket['codigo_ticket']} fue escalado a N{$nuevoNivel} pero no hay técnicos disponibles. Quedó Pendiente para asignación manual.",
+                'alerta',
+                $idTicket
+            );
+            session()->setFlashdata('success', "Ticket escalado a N{$nuevoNivel}. No hay técnicos disponibles en ese nivel: quedó Pendiente y se avisó a los administradores.");
+        } else {
+            // Revertir el nivel si la asignación falló por un error real
+            $this->ticketModel->update($idTicket, ['nivel_actual' => $nivel]);
+            session()->setFlashdata('error', $resultado['mensaje']);
+        }
+
+        return redirect()->to('/tickets/detalles/' . $idTicket);
+    }
+
+    /**
+     * Escalamiento a proveedor externo (N4): registra el caso sin cambiar el nivel,
+     * el dueño ni el SLA del ticket.
+     */
+    public function escalarProveedor()
+    {
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+
+        if ($data['rol'] !== 'Técnico') {
+            session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede registrar un caso con el proveedor.');
+            return redirect()->back();
+        }
+
+        $idTicket   = (int)$this->request->getPost('id_ticket');
+        $proveedor  = trim((string)$this->request->getPost('proveedor'));
+        $numeroCaso = trim((string)$this->request->getPost('numero_caso'));
+        $motivo     = trim((string)$this->request->getPost('motivo'));
+        $ticket     = $this->ticketModel->find($idTicket);
+
+        if (!$ticket) {
+            session()->setFlashdata('error', 'Ticket no encontrado.');
+            return redirect()->back();
+        }
+        if ((int)$ticket['id_estado'] !== 2 || (int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
+            session()->setFlashdata('error', 'Solo el técnico dueño de un ticket En Proceso puede escalar al proveedor.');
+            return redirect()->back();
+        }
+        if ((int)($ticket['nivel_actual'] ?? 1) !== 3) {
+            session()->setFlashdata('error', 'El ticket debe estar en N3 antes de escalar al proveedor (N4).');
+            return redirect()->back();
+        }
+        if ($proveedor === '' || $numeroCaso === '' || $motivo === '') {
+            session()->setFlashdata('error', 'Proveedor, número de caso y motivo son obligatorios.');
+            return redirect()->back();
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $this->proveedorModel->insert([
+            'id_ticket'   => $idTicket,
+            'proveedor'   => mb_substr($proveedor, 0, 150),
+            'numero_caso' => mb_substr($numeroCaso, 0, 100),
+            'motivo'      => $motivo,
+            'fecha'       => $now,
+            'id_usuario'  => $data['id_usuario'],
         ]);
 
         $this->historialModel->registrarAccion(
             $idTicket,
             $data['id_usuario'],
-            'Ticket Reasignado',
-            "Reasignado al técnico {$tecnico['nombre_completo']}." . ($motivo ? " Motivo: {$motivo}" : '')
+            'Escalado a Proveedor',
+            "Caso N4 con {$proveedor} (caso {$numeroCaso}). Motivo: {$motivo}. El nivel, el técnico dueño y el SLA no cambian."
         );
 
-        $this->notificador->enviar(
-            $idTecnico,
-            "Reasignación: Se te transfirió el ticket #{$ticket['codigo_ticket']}: {$ticket['asunto']}",
-            'asignacion',
+        $this->notificador->enviarAAdministradores(
+            "El ticket #{$ticket['codigo_ticket']} fue escalado al proveedor {$proveedor} (caso {$numeroCaso}).",
+            'alerta',
             $idTicket
         );
 
-        $this->notificador->enviar(
-            (int)$ticket['id_tecnico_asignado'],
-            "El ticket #{$ticket['codigo_ticket']} fue reasignado a otro técnico.",
-            'info',
-            $idTicket
-        );
-
-        session()->setFlashdata('success', "Ticket reasignado a {$tecnico['nombre_completo']}.");
-        return redirect()->back();
-    }
-
-    public function reasignar()
-    {
-        $data = $this->getSessionData();
-        if (!$data) return redirect()->to('/auth');
-        if ($data['rol'] !== 'Administrador') {
-            session()->setFlashdata('error', 'Solo los administradores pueden reasignar tickets.');
-            return redirect()->to('/dashboard');
-        }
-
-        $idTicket  = (int)$this->request->getPost('id_ticket');
-        $idTecnico = (int)$this->request->getPost('id_tecnico');
-        $motivo    = trim((string)$this->request->getPost('motivo'));
-
-        $ticket  = $this->ticketModel->find($idTicket);
-        $tecnico = $this->getTecnicoValido($idTecnico);
-
-        if (!$ticket || !$tecnico) {
-            session()->setFlashdata('error', 'Ticket o técnico no válido.');
-            return redirect()->back();
-        }
-
-        if ((int)$ticket['id_estado'] !== 2 || empty($ticket['id_tecnico_asignado'])) {
-            session()->setFlashdata('error', 'Solo se pueden reasignar tickets En Proceso que ya tengan técnico.');
-            return redirect()->back();
-        }
-
-        return $this->aplicarReasignacion($data, $ticket, $tecnico, $motivo);
+        session()->setFlashdata('success', 'Caso con el proveedor registrado. El ticket sigue en N3 con el mismo técnico y SLA.');
+        return redirect()->to('/tickets/detalles/' . $idTicket);
     }
 
     public function resolver()
@@ -504,8 +671,15 @@ class Tickets extends BaseController
         $this->ticketModel->update($idTicket, [
             'solucion_aplicada' => $solucion,
             'id_estado'         => 3, // Resuelto (esperando confirmación del solicitante)
+            'nivel_resolucion'  => (int)($ticket['nivel_actual'] ?? 1),
             'fecha_resolucion'  => $now,
         ]);
+
+        // Cerrar el registro de asignación abierto (reloj del OLA por nivel)
+        $this->ticketModel->db->table('ticket_asignaciones')
+            ->where('id_ticket', $idTicket)
+            ->where('fecha_fin IS NULL', null, false)
+            ->update(['fecha_fin' => $now]);
 
         $this->historialModel->registrarAccion(
             $idTicket,
@@ -555,6 +729,12 @@ class Tickets extends BaseController
             'id_estado'    => 4, // Cerrado
             'fecha_cierre' => $now,
         ]);
+
+        // Por seguridad, cerrar cualquier registro de asignación que quedara abierto
+        $this->ticketModel->db->table('ticket_asignaciones')
+            ->where('id_ticket', $idTicket)
+            ->where('fecha_fin IS NULL', null, false)
+            ->update(['fecha_fin' => $now]);
 
         $this->historialModel->registrarAccion(
             $idTicket,

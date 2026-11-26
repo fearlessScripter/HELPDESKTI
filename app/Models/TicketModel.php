@@ -23,6 +23,8 @@ class TicketModel extends Model
         'nivel_urgencia',
         'id_prioridad',
         'id_estado',
+        'nivel_actual',
+        'nivel_resolucion',
         'asunto',
         'descripcion',
         'solucion_aplicada',
@@ -113,6 +115,7 @@ class TicketModel extends Model
                 rol_sol.nombre as solicitante_rol,
                 tec.nombre_completo as tecnico_nombre,
                 tec.correo as tecnico_correo,
+                tec.disponible as tecnico_disponible,
                 areas_departamentos.nombre as area_nombre,
                 prioridades.nombre as prioridad_nombre,
                 prioridades.tiempo_sla_minutos as sla_minutos,
@@ -227,6 +230,9 @@ class TicketModel extends Model
         if (!empty($f['id_prioridad'])) {
             $this->where('tickets.id_prioridad', $f['id_prioridad']);
         }
+        if (!empty($f['nivel'])) {
+            $this->where('tickets.nivel_actual', (int)$f['nivel']);
+        }
         if ($f['id_tecnico'] === 'sin') {
             $this->where('tickets.id_tecnico_asignado IS NULL');
         } elseif (!empty($f['id_tecnico'])) {
@@ -251,6 +257,84 @@ class TicketModel extends Model
         $this->orderBy('tickets.id_ticket', 'DESC'); // desempate estable para la paginación
 
         return $this;
+    }
+
+    /**
+     * Carga ponderada actual de cada técnico: suma de pesos de sus tickets En Proceso.
+     * Una sola consulta agregada (sin N+1). El peso de cada prioridad se toma de
+     * Config\Enrutamiento.
+     *
+     * @return array<int, int> id_usuario => carga
+     */
+    public function cargaPorTecnico(): array
+    {
+        $config = config(\Config\Enrutamiento::class);
+        $caso   = 'CASE id_prioridad';
+        foreach ($config->pesosPrioridad as $idPrioridad => $peso) {
+            $caso .= ' WHEN ' . (int)$idPrioridad . ' THEN ' . (int)$peso;
+        }
+        $caso .= ' ELSE 1 END';
+
+        $filas = $this->db->table('tickets')
+            ->select("id_tecnico_asignado AS id_tecnico, SUM({$caso}) AS carga", false)
+            ->where('id_estado', 2) // En Proceso
+            ->where('id_tecnico_asignado IS NOT NULL')
+            ->groupBy('id_tecnico_asignado')
+            ->get()->getResultArray();
+
+        $cargas = [];
+        foreach ($filas as $fila) {
+            $cargas[(int)$fila['id_tecnico']] = (int)$fila['carga'];
+        }
+
+        return $cargas;
+    }
+
+    /**
+     * Cantidad de tickets En Proceso por técnico (para advertir antes de marcarlo no disponible).
+     *
+     * @return array<int, int> id_usuario => cantidad
+     */
+    public function conteoEnProcesoPorTecnico(): array
+    {
+        $filas = $this->db->table('tickets')
+            ->select('id_tecnico_asignado AS id_tecnico, COUNT(*) AS total')
+            ->where('id_estado', 2)
+            ->where('id_tecnico_asignado IS NOT NULL')
+            ->groupBy('id_tecnico_asignado')
+            ->get()->getResultArray();
+
+        $conteos = [];
+        foreach ($filas as $fila) {
+            $conteos[(int)$fila['id_tecnico']] = (int)$fila['total'];
+        }
+
+        return $conteos;
+    }
+
+    /**
+     * Última vez que cada técnico recibió un ticket (desempate de la asignación automática).
+     * Considera todo el historial de asignaciones, no solo los tickets abiertos.
+     *
+     * @return array<int, string> id_usuario => fecha_inicio
+     */
+    public function ultimaAsignacionPorTecnico(): array
+    {
+        if (!$this->db->tableExists('ticket_asignaciones')) {
+            return [];
+        }
+
+        $filas = $this->db->table('ticket_asignaciones')
+            ->select('id_tecnico, MAX(fecha_inicio) AS ultima')
+            ->groupBy('id_tecnico')
+            ->get()->getResultArray();
+
+        $ultimas = [];
+        foreach ($filas as $fila) {
+            $ultimas[(int)$fila['id_tecnico']] = (string)$fila['ultima'];
+        }
+
+        return $ultimas;
     }
 
     /**

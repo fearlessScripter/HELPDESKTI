@@ -13,6 +13,9 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
     .timeline-item { position: relative; margin-bottom: 20px; }
 
     .timeline-item::before { content: ''; position: absolute; left: -26px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background-color: #0d6efd; border: 2px solid white; }
+
+    /* El asunto puede ser largo: se parte en varias líneas, nunca se corta */
+    .asunto-detalle { overflow-wrap: anywhere; word-break: break-word; }
 </style>
 <?= $this->endSection() ?>
 
@@ -26,7 +29,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                     <div class="card shadow-sm border-0 mb-4">
                         <div class="card-header bg-white pt-4 pb-3 border-bottom text-start">
                             <div class="d-flex justify-content-between align-items-center mb-2">
-                                <h4 class="fw-bold mb-0"><?= esc($ticket['asunto']) ?></h4>
+                                <h4 class="fw-bold mb-0 asunto-detalle"><?= esc($ticket['asunto']) ?></h4>
                                 <?php if ($ticket['estado_nombre'] === 'Pendiente'): ?>
                                     <span class="badge bg-danger fs-6">Pendiente</span>
                                 <?php elseif ($ticket['estado_nombre'] === 'En Proceso'): ?>
@@ -71,6 +74,20 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                             <h6 class="fw-bold mb-0"><i class="bi bi-clock-history me-2 text-primary"></i>Historial de Acciones (Trazabilidad)</h6>
                         </div>
                         <div class="card-body p-4">
+                            <?php
+                            // El solicitante no debe ver referencias internas a niveles (N1-N4).
+                            $esSolicitante = ($rol ?? '') === 'Solicitante';
+                            $descripcionVisible = static function (string $texto) use ($esSolicitante): string {
+                                if (!$esSolicitante) return $texto;
+                                $texto = preg_replace('/\s*\(N\d\)/u', '', $texto);
+                                $texto = preg_replace('/\bde N\d a N\d\b/u', 'a un nivel superior', $texto);
+                                $texto = preg_replace('/\bEscalamiento a N\d\b/u', 'Escalamiento', $texto);
+                                $texto = preg_replace('/\bCaso N\d\b/u', 'Caso', $texto);
+                                $texto = preg_replace('/\bN\d\b/u', '', $texto);
+                                $texto = preg_replace('/\s+([.,;:])/u', '$1', $texto);
+                                return trim(preg_replace('/\s{2,}/u', ' ', $texto));
+                            };
+                            ?>
                             <?php if (!empty($historial)): ?>
                                 <div class="timeline">
                                     <?php foreach ($historial as $h): ?>
@@ -79,7 +96,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                             <strong><?= esc($h['accion']) ?></strong>
                                             <small class="text-muted"><?= esc(fecha_hora($h['fecha_registro'])) ?></small>
                                         </div>
-                                        <p class="mb-1 text-secondary small"><?= esc($h['descripcion']) ?></p>
+                                        <p class="mb-1 text-secondary small"><?= esc($descripcionVisible((string)$h['descripcion'])) ?></p>
                                         <small class="text-muted">Por: <?= esc(nombre_con_rol($h['usuario_nombre'], $h['usuario_rol'])) ?></small>
                                     </div>
                                     <?php endforeach; ?>
@@ -89,6 +106,93 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                             <?php endif; ?>
                         </div>
                     </div>
+
+                    <!-- Trazabilidad por nivel (solo Administrador) -->
+                    <?php if ($rol === 'Administrador' && !empty($asignaciones)): ?>
+                    <div class="card shadow-sm border-0 mb-4">
+                        <div class="card-header bg-white pt-3 pb-2 border-bottom">
+                            <h6 class="fw-bold mb-0"><i class="bi bi-diagram-3 me-2 text-primary"></i>Trazabilidad por Nivel</h6>
+                        </div>
+                        <div class="card-body p-0">
+                            <div class="table-responsive">
+                                <table class="table table-sm align-middle mb-0">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th class="text-center">Nivel</th>
+                                            <th>Técnico</th>
+                                            <th>Desde</th>
+                                            <th>Hasta</th>
+                                            <th>Tiempo</th>
+                                            <th>Tipo</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ($asignaciones as $a): ?>
+                                        <tr>
+                                            <td class="text-center"><span class="badge bg-primary">N<?= (int)$a['nivel'] ?></span></td>
+                                            <td>
+                                                <?= esc($a['tecnico_nombre']) ?>
+                                                <?php if (!empty($a['automatica'])): ?>
+                                                    <span class="badge bg-info text-dark ms-1" title="Asignación automática">Auto</span>
+                                                <?php endif; ?>
+                                                <?php if (!empty($a['motivo'])): ?>
+                                                    <div class="small text-muted"><?= esc($a['motivo']) ?></div>
+                                                <?php endif; ?>
+                                            </td>
+                                            <td class="small"><?= esc(fecha_hora($a['fecha_inicio'])) ?></td>
+                                            <td class="small"><?= !empty($a['fecha_fin']) ? esc(fecha_hora($a['fecha_fin'])) : '<span class="badge bg-warning text-dark">En curso</span>' ?></td>
+                                            <td class="small text-nowrap">
+                                                <?php
+                                                    $finTramo = !empty($a['fecha_fin']) ? strtotime($a['fecha_fin']) : time();
+                                                    $minutos  = max(0, intdiv($finTramo - strtotime($a['fecha_inicio']), 60));
+                                                ?>
+                                                <?= esc(formato_minutos($minutos)) ?>
+                                            </td>
+                                            <td class="small text-capitalize"><?= esc($a['tipo']) ?></td>
+                                        </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                    <?php endif; ?>
+
+                    <!-- Casos con proveedor externo (N4) -->
+                    <?php if (in_array($rol, ['Administrador', 'Técnico'], true) && !empty($proveedores)): ?>
+                    <div class="card shadow-sm border-0 mb-4">
+                        <div class="card-header bg-white pt-3 pb-2 border-bottom">
+                            <h6 class="fw-bold mb-0"><i class="bi bi-building me-2 text-dark"></i>Casos con Proveedor (N4)</h6>
+                        </div>
+                        <div class="card-body p-0">
+                            <div class="table-responsive">
+                                <table class="table table-sm align-middle mb-0">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th>Proveedor</th>
+                                            <th>N° Caso</th>
+                                            <th>Motivo</th>
+                                            <th>Registrado</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ($proveedores as $p): ?>
+                                        <tr>
+                                            <td class="fw-semibold"><?= esc($p['proveedor']) ?></td>
+                                            <td><?= esc($p['numero_caso']) ?></td>
+                                            <td class="small"><?= esc($p['motivo']) ?></td>
+                                            <td class="small">
+                                                <?= esc(fecha_hora($p['fecha'])) ?>
+                                                <div class="text-muted"><?= esc($p['usuario_nombre'] ?? '') ?></div>
+                                            </td>
+                                        </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                    <?php endif; ?>
                 </div>
 
                 <!-- Columna Derecha: Información Adicional y Flujo de Solución -->
@@ -99,6 +203,14 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                             <ul class="list-unstyled mb-0">
                                 <li class="mb-2"><strong>Código:</strong> #<?= esc($ticket['codigo_ticket']) ?></li>
                                 <li class="mb-2"><strong>Área Afectada:</strong> <?= esc($ticket['area_nombre']) ?></li>
+                                <?php if ($rol !== 'Solicitante'): ?>
+                                <li class="mb-2"><strong>Nivel de Soporte:</strong>
+                                    <span class="badge bg-primary">N<?= (int)($ticket['nivel_actual'] ?? 1) ?></span>
+                                    <?php if (!empty($ticket['nivel_resolucion'])): ?>
+                                        <span class="text-muted small">· resuelto en N<?= (int)$ticket['nivel_resolucion'] ?></span>
+                                    <?php endif; ?>
+                                </li>
+                                <?php endif; ?>
                                 <?php $verSla = ($rol !== 'Solicitante'); // El solicitante no ve impacto/urgencia, prioridad ni información de SLA ?>
                                 <?php if ($verSla): ?>
                                 <li class="mb-2"><strong>Impacto / Urgencia:</strong> <?= ucfirst(esc($ticket['nivel_impacto'])) ?> / <?= ucfirst(esc($ticket['nivel_urgencia'])) ?></li>
@@ -147,12 +259,48 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                 </div>
                             <?php endif; ?>
 
-                            <!-- Botón de Asignación / Reasignación para Administrador -->
-                            <?php if ($rol === 'Administrador' && in_array((int)$ticket['id_estado'], [1, 2], true)): ?>
-                                <div class="mt-3 pt-3 border-top">
-                                    <button class="btn btn-outline-primary btn-sm w-100 fw-semibold" data-bs-toggle="modal" data-bs-target="#modalReasignar">
-                                        <i class="bi bi-person-gear me-1"></i> <?= empty($ticket['id_tecnico_asignado']) ? 'Asignar Técnico' : 'Reasignar Técnico' ?>
+                            <!-- Acciones de asignación (Administrador) -->
+                            <?php
+                                // "Asignar" solo en Pendientes, o en En Proceso cuando el
+                                // técnico dueño está No disponible (ausente). En ese caso el
+                                // motivo es obligatorio. Cambiar de dueño sin esa condición
+                                // solo ocurre por escalamiento del propio técnico.
+                                $estadoActual   = (int)$ticket['id_estado'];
+                                $duenioAusente  = $estadoActual === 2 && (int)($ticket['tecnico_disponible'] ?? 1) === 0;
+                                $puedeAsignar   = $rol === 'Administrador' && ($estadoActual === 1 || $duenioAusente);
+                                $puedeAuto      = $rol === 'Administrador' && $estadoActual === 1 && empty($ticket['id_tecnico_asignado']);
+                            ?>
+                            <?php if ($puedeAsignar || $puedeAuto): ?>
+                                <div class="mt-3 pt-3 border-top d-grid gap-2">
+                                    <?php if ($puedeAsignar): ?>
+                                    <button class="btn btn-outline-primary btn-sm w-100 fw-semibold" data-bs-toggle="modal" data-bs-target="#modalAsignar">
+                                        <i class="bi bi-person-check me-1"></i> Asignar Técnico
                                     </button>
+                                    <?php endif; ?>
+                                    <?php if ($puedeAuto): ?>
+                                    <form action="<?= base_url('/tickets/asignar-automatico') ?>" method="post">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="id_ticket" value="<?= (int)$ticket['id_ticket'] ?>">
+                                        <button type="submit" class="btn btn-outline-success btn-sm w-100 fw-semibold">
+                                            <svg class="icono-workflow me-1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg> Asignación automática
+                                        </button>
+                                    </form>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endif; ?>
+
+                            <!-- Escalamiento (solo el técnico dueño, con el ticket En Proceso) -->
+                            <?php if ($rol === 'Técnico' && (int)$ticket['id_estado'] === 2 && (int)$ticket['id_tecnico_asignado'] === (int)$id_usuario): ?>
+                                <div class="mt-3 pt-3 border-top d-grid gap-2">
+                                    <?php if ((int)($ticket['nivel_actual'] ?? 1) < 3): ?>
+                                        <button class="btn btn-warning text-dark btn-sm w-100 fw-semibold" data-bs-toggle="modal" data-bs-target="#modalEscalar">
+                                            <i class="bi bi-arrow-up-circle me-1"></i> Escalar a N<?= (int)($ticket['nivel_actual'] ?? 1) + 1 ?>
+                                        </button>
+                                    <?php else: ?>
+                                        <button class="btn btn-outline-dark btn-sm w-100 fw-semibold" data-bs-toggle="modal" data-bs-target="#modalProveedor">
+                                            <i class="bi bi-building me-1"></i> Escalar a proveedor (N4)
+                                        </button>
+                                    <?php endif; ?>
                                 </div>
                             <?php endif; ?>
                         </div>
@@ -276,36 +424,130 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
 <?= $this->endSection() ?>
 
 <?= $this->section('modales') ?>
-<!-- Modal Asignar / Reasignar (Admin) -->
+<!-- Modal Asignar Técnico (Administrador) -->
 <?php if ($rol === 'Administrador'): ?>
-<div class="modal fade" id="modalReasignar" tabindex="-1" aria-hidden="true">
+<div class="modal fade" id="modalAsignar" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
             <form action="<?= base_url('/tickets/asignar') ?>" method="post">
                 <?= csrf_field() ?>
                 <input type="hidden" name="id_ticket" value="<?= esc($ticket['id_ticket']) ?>">
                 <div class="modal-header">
-                    <h5 class="modal-title fw-bold">Asignar / Reasignar Técnico</h5>
+                    <h5 class="modal-title fw-bold">Asignar Técnico</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        Ticket en <strong>N<?= (int)($ticket['nivel_actual'] ?? 1) ?></strong>.
+                        Solo se pueden elegir técnicos de ese nivel.
+                    </p>
+                    <?php if ((int)$ticket['id_estado'] === 2): ?>
+                    <div class="alert alert-warning small py-2">
+                        <i class="bi bi-exclamation-triangle me-1"></i>
+                        El técnico actual está <strong>No disponible</strong>. Indica el motivo del cambio.
+                    </div>
+                    <?php endif; ?>
                     <div class="mb-3">
-                        <label class="form-label fw-bold">Seleccionar Técnico</label>
+                        <label class="form-label fw-bold">Seleccionar Técnico <span class="text-danger">*</span></label>
                         <select class="form-select" name="id_tecnico" required>
                             <option value="" disabled selected>Selecciona un técnico...</option>
                             <?php if (!empty($tecnicos)): ?>
                                 <?php foreach ($tecnicos as $tec): ?>
-                                    <option value="<?= esc($tec['id_usuario']) ?>" <?= ((int)($ticket['id_tecnico_asignado'] ?? 0) === (int)$tec['id_usuario']) ? 'selected' : '' ?>>
-                                        <?= esc($tec['nombre_completo']) ?> (<?= esc($tec['area'] ?? 'Soporte TI') ?>)
+                                    <?php $mismoNivel = (int)($tec['nivel_soporte'] ?? 1) === (int)($ticket['nivel_actual'] ?? 1); ?>
+                                    <?php $noDisponible = (int)($tec['disponible'] ?? 1) !== 1; ?>
+                                    <option value="<?= esc($tec['id_usuario']) ?>"
+                                        <?= ((int)($ticket['id_tecnico_asignado'] ?? 0) === (int)$tec['id_usuario']) ? 'selected' : '' ?>
+                                        <?= (!$mismoNivel || $noDisponible) ? 'disabled' : '' ?>>
+                                        <?= esc($tec['nombre_completo']) ?> · N<?= (int)($tec['nivel_soporte'] ?? 1) ?><?= $noDisponible ? ' · No disponible' : '' ?>
                                     </option>
                                 <?php endforeach; ?>
                             <?php endif; ?>
                         </select>
                     </div>
+                    <div class="mb-1">
+                        <?php $motivoObligatorio = (int)$ticket['id_estado'] === 2; ?>
+                        <label class="form-label small fw-semibold text-muted mb-1">
+                            Motivo <?= $motivoObligatorio ? '<span class="text-danger">*</span>' : '(opcional)' ?>
+                        </label>
+                        <input type="text" class="form-control form-control-sm" name="motivo" maxlength="255"
+                               <?= $motivoObligatorio ? 'required' : '' ?>
+                               placeholder="<?= $motivoObligatorio ? 'Ej: técnico ausente por vacaciones' : 'Ej: especialidad del técnico' ?>">
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
                     <button type="submit" class="btn btn-primary fw-bold">Guardar Asignación</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php if ($rol === 'Técnico' && (int)$ticket['id_estado'] === 2 && (int)$ticket['id_tecnico_asignado'] === (int)$id_usuario && (int)($ticket['nivel_actual'] ?? 1) < 3): ?>
+<!-- Modal Escalar de Nivel (técnico dueño) -->
+<div class="modal fade" id="modalEscalar" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="<?= base_url('/tickets/escalar') ?>" method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_ticket" value="<?= esc($ticket['id_ticket']) ?>">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Escalar a N<?= (int)($ticket['nivel_actual'] ?? 1) + 1 ?></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        El ticket sube de <strong>N<?= (int)($ticket['nivel_actual'] ?? 1) ?></strong> a
+                        <strong>N<?= (int)($ticket['nivel_actual'] ?? 1) + 1 ?></strong> y se asigna al técnico
+                        disponible de ese nivel con menor carga. El SLA no se reinicia.
+                    </p>
+                    <label class="form-label fw-bold">Motivo del escalamiento <span class="text-danger">*</span></label>
+                    <textarea class="form-control" name="motivo" rows="3" required placeholder="Ej: se requiere especialista en redes..."></textarea>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-warning text-dark fw-bold">Confirmar Escalamiento</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php if ($rol === 'Técnico' && (int)$ticket['id_estado'] === 2 && (int)$ticket['id_tecnico_asignado'] === (int)$id_usuario && (int)($ticket['nivel_actual'] ?? 1) === 3): ?>
+<!-- Modal Escalar a Proveedor (N4) -->
+<div class="modal fade" id="modalProveedor" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="<?= base_url('/tickets/escalar-proveedor') ?>" method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_ticket" value="<?= esc($ticket['id_ticket']) ?>">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Escalar a Proveedor (N4)</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        Se registra el caso con el proveedor. El ticket sigue en <strong>N3</strong>, con el mismo
+                        técnico y el mismo SLA.
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">Proveedor <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" name="proveedor" maxlength="150" required placeholder="Ej: Proveedor de internet">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">Número de caso <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" name="numero_caso" maxlength="100" required placeholder="Ej: CASO-12345">
+                    </div>
+                    <div class="mb-1">
+                        <label class="form-label fw-bold">Motivo <span class="text-danger">*</span></label>
+                        <textarea class="form-control" name="motivo" rows="3" required placeholder="Ej: falla física que requiere reemplazo del equipo..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-dark fw-bold">Registrar Caso</button>
                 </div>
             </form>
         </div>

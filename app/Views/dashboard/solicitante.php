@@ -104,7 +104,7 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio']);
                             <td class="fw-bold">
                                 <a href="<?= base_url('/tickets/detalles/' . $t['id_ticket']) ?>" class="text-decoration-none">#<?= esc($t['codigo_ticket']) ?></a>
                             </td>
-                            <td><?= esc($t['asunto']) ?></td>
+                            <td><span class="asunto-resumen" title="<?= esc($t['asunto']) ?>"><?= esc($t['asunto']) ?></span></td>
                             <td class="small text-muted"><?= esc($t['area_nombre']) ?></td>
                             <td class="small"><?= esc(fecha_hora($t['fecha_creacion'])) ?></td>
                             <td>

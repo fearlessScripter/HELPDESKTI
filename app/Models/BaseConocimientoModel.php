@@ -19,6 +19,7 @@ class BaseConocimientoModel extends Model
         'contenido',
         'id_autor',
         'id_ticket_referencia',
+        'es_publico',
         'fecha_creacion',
         'fecha_actualizacion',
     ];

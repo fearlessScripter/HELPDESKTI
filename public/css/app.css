@@ -143,3 +143,24 @@ body {
 .ticket-table td {
     vertical-align: middle;
 }
+
+/*
+ * Asunto en listados: una sola línea con puntos suspensivos.
+ * El texto completo se muestra al pasar el mouse (atributo title).
+ * El dato en la base de datos nunca se recorta.
+ */
+.asunto-resumen {
+    display: inline-block;
+    max-width: 340px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+/* Icono "workflow" (estilo Lucide) para la asignación automática de tickets. */
+.icono-workflow {
+    width: 1em;
+    height: 1em;
+    vertical-align: -0.125em;
+}

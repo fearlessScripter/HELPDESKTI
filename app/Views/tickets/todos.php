@@ -25,7 +25,7 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
 
         <!-- BUSCADOR Y FILTROS -->
 
-        <?= view('layout/filtros_tickets', ['campos' => ['estado', 'area', 'prioridad', 'tecnico', 'tecnico_sin', 'sla', 'fechas']]) ?>
+        <?= view('layout/filtros_tickets', ['campos' => ['estado', 'area', 'prioridad', 'nivel', 'tecnico', 'tecnico_sin', 'sla', 'fechas']]) ?>
 
 
 
@@ -42,6 +42,7 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                         <th>Solicitante</th>
                         <th>Asunto</th>
                         <th>Área</th>
+                        <th class="text-center">Nivel</th>
                         <th>Técnico</th>
                         <th>Prioridad (SLA)</th>
                         <th>Estado</th>
@@ -58,8 +59,13 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                                 </a>
                             </td>
                             <td><?= esc($t['solicitante_nombre']) ?></td>
-                            <td><?= esc($t['asunto']) ?></td>
+                            <td>
+                                <span class="asunto-resumen" title="<?= esc($t['asunto']) ?>"><?= esc($t['asunto']) ?></span>
+                            </td>
                             <td><?= esc($t['area_nombre']) ?></td>
+                            <td class="text-center">
+                                <span class="badge bg-primary">N<?= (int)($t['nivel_actual'] ?? 1) ?></span>
+                            </td>
                             <td>
                                 <?= !empty($t['tecnico_nombre']) ? esc($t['tecnico_nombre']) : '<span class="text-muted small fst-italic">Sin asignar</span>' ?>
                             </td>
@@ -78,18 +84,24 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                                 <?php endif; ?>
                             </td>
                             <td class="text-center">
+                                <?php
+                                    // "Asignar" solo en Pendientes, o En Proceso con el dueño No disponible.
+                                    $estadoT       = (int)$t['id_estado'];
+                                    $duenioAusente = $estadoT === 2 && (int)($t['tecnico_disponible'] ?? 1) === 0;
+                                    $puedeAsignar  = $rol === 'Administrador' && ($estadoT === 1 || $duenioAusente);
+                                ?>
                                 <div class="btn-group btn-group-sm">
                                     <a href="<?= base_url('/tickets/detalles/' . $t['id_ticket']) ?>" class="btn btn-outline-secondary" title="Ver Detalles">
                                         <i class="bi bi-eye"></i> Ver
                                     </a>
-                                    <?php if ($rol === 'Administrador' && empty($t['id_tecnico_asignado'])): ?>
-                                    <button class="btn btn-success fw-bold" data-bs-toggle="modal" data-bs-target="#modalAsignarTodos<?= $t['id_ticket'] ?>">
-                                        <i class="bi bi-person-plus"></i> Asignar
+                                    <?php if ($puedeAsignar): ?>
+                                    <button class="btn btn-primary fw-bold" data-bs-toggle="modal" data-bs-target="#modalAsignarTodos<?= $t['id_ticket'] ?>">
+                                        <i class="bi bi-person-check"></i> Asignar
                                     </button>
                                     <?php endif; ?>
                                 </div>
 
-                                <?php if ($rol === 'Administrador' && empty($t['id_tecnico_asignado'])): ?>
+                                <?php if ($puedeAsignar): ?>
                                 <div class="modal fade" id="modalAsignarTodos<?= $t['id_ticket'] ?>" tabindex="-1" aria-hidden="true">
                                     <div class="modal-dialog text-start">
                                         <div class="modal-content">
@@ -101,21 +113,38 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                                                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                                                 </div>
                                                 <div class="modal-body">
+                                                    <p class="small text-muted mb-3">
+                                                        Ticket en <strong>N<?= (int)($t['nivel_actual'] ?? 1) ?></strong>.
+                                                        Solo se pueden elegir técnicos de ese nivel.
+                                                    </p>
                                                     <label class="form-label fw-bold">Técnico <span class="text-danger">*</span></label>
                                                     <select class="form-select" name="id_tecnico" required>
                                                         <option value="" selected disabled>Selecciona un técnico...</option>
                                                         <?php if (!empty($tecnicos)): ?>
                                                             <?php foreach ($tecnicos as $tec): ?>
-                                                                <option value="<?= esc($tec['id_usuario']) ?>">
-                                                                    <?= esc($tec['nombre_completo']) ?> (<?= esc($tec['area'] ?? 'Soporte TI') ?>)
+                                                                <?php $mismoNivel = (int)($tec['nivel_soporte'] ?? 1) === (int)($t['nivel_actual'] ?? 1); ?>
+                                                                <?php $noDisponible = (int)($tec['disponible'] ?? 1) !== 1; ?>
+                                                                <option value="<?= esc($tec['id_usuario']) ?>"
+                                                                    <?= ((int)($t['id_tecnico_asignado'] ?? 0) === (int)$tec['id_usuario']) ? 'selected' : '' ?>
+                                                                    <?= (!$mismoNivel || $noDisponible) ? 'disabled' : '' ?>>
+                                                                    <?= esc($tec['nombre_completo']) ?> · N<?= (int)($tec['nivel_soporte'] ?? 1) ?><?= $noDisponible ? ' · No disponible' : '' ?>
                                                                 </option>
                                                             <?php endforeach; ?>
                                                         <?php endif; ?>
                                                     </select>
+                                                    <div class="mt-3">
+                                                        <?php $motivoObligatorioT = $estadoT === 2; ?>
+                                                        <label class="form-label small fw-semibold text-muted mb-1">
+                                                            Motivo <?= $motivoObligatorioT ? '<span class="text-danger">*</span>' : '(opcional)' ?>
+                                                        </label>
+                                                        <input type="text" class="form-control form-control-sm" name="motivo" maxlength="255"
+                                                               <?= $motivoObligatorioT ? 'required' : '' ?>
+                                                               placeholder="<?= $motivoObligatorioT ? 'Ej: técnico ausente por vacaciones' : 'Ej: especialidad del técnico' ?>">
+                                                    </div>
                                                 </div>
                                                 <div class="modal-footer">
                                                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                                                    <button type="submit" class="btn btn-success fw-bold">Asignar</button>
+                                                    <button type="submit" class="btn btn-primary fw-bold">Asignar</button>
                                                 </div>
                                             </form>
                                         </div>
@@ -126,7 +155,7 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                         </tr>
                         <?php endforeach; ?>
                     <?php else: ?>
-                        <?= view('layout/sin_resultados', ['columnas' => 8, 'mensaje' => 'No hay tickets registrados en el sistema.']) ?>
+                        <?= view('layout/sin_resultados', ['columnas' => 9, 'mensaje' => 'No hay tickets registrados en el sistema.']) ?>
                     <?php endif; ?>
                 </tbody>
             </table>

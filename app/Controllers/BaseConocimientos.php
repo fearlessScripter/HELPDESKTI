@@ -92,11 +92,16 @@ class BaseConocimientos extends BaseController
 
         $now = date('Y-m-d H:i:s');
 
+        // Visibilidad pública: solo el Administrador puede decidirla. Si un
+        // Técnico envía es_publico en el formulario, se ignora y queda privada.
+        $esPublico = ($session->get('rol') === 'Administrador' && $this->request->getPost('es_publico')) ? 1 : 0;
+
         $creado = $this->kbModel->crearConCodigo([
             'titulo'               => $titulo,
             'contenido'            => $contenido,
             'id_autor'             => $idUsuario,
             'id_ticket_referencia' => null,
+            'es_publico'           => $esPublico,
             'fecha_creacion'       => $now,
             'fecha_actualizacion'  => $now,
         ]);
@@ -141,11 +146,14 @@ class BaseConocimientos extends BaseController
             return redirect()->to('/base-conocimientos');
         }
 
-        $this->kbModel->update($idSolucion, [
+        $datos = [
             'titulo'              => $titulo,
             'contenido'           => $contenido,
+            'es_publico'          => $this->request->getPost('es_publico') ? 1 : 0,
             'fecha_actualizacion' => date('Y-m-d H:i:s'),
-        ]);
+        ];
+
+        $this->kbModel->update($idSolucion, $datos);
 
         $session->setFlashdata('success', "Solución {$articulo['codigo_solucion']} actualizada exitosamente.");
         return redirect()->to('/base-conocimientos');

@@ -22,6 +22,12 @@ $active = $active ?? 'inicio';
         <span>Tickets</span>
     </a>
 
+    <!-- Problemas frecuentes (autoservicio N0): visible para todos -->
+    <a href="<?= base_url('/problemas-frecuentes') ?>" class="<?= $active === 'problemas_frecuentes' ? 'active' : '' ?>">
+        <i class="bi bi-life-preserver"></i>
+        <span>Problemas frecuentes</span>
+    </a>
+
     <!-- Usuarios: Solo Administrador -->
     <?php if ($rol === 'Administrador'): ?>
     <a href="<?= base_url('/usuarios') ?>" class="<?= $active === 'usuarios' ? 'active' : '' ?>">

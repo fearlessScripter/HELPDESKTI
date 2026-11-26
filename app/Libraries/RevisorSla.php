@@ -44,7 +44,7 @@ class RevisorSla
     }
 
     /**
-     * @return array{por_vencer: int, vencido: int}
+     * @return array{por_vencer: int, vencido: int, ola_por_vencer: int, ola_vencido: int}
      */
     public function revisar(): array
     {
@@ -107,6 +107,14 @@ class RevisorSla
             $enviadas[$tipo]++;
         }
 
-        return $enviadas;
+        // OLA por nivel: mismo ciclo de revisión, alertas separadas en alertas_ola.
+        $ola = (new RevisorOla($this->notificador))->revisar();
+
+        return [
+            'por_vencer'      => $enviadas['por_vencer'],
+            'vencido'         => $enviadas['vencido'],
+            'ola_por_vencer'  => $ola['por_vencer'],
+            'ola_vencido'     => $ola['vencido'],
+        ];
     }
 }

@@ -23,8 +23,10 @@ class RevisarSla extends BaseCommand
     {
         $resultado = (new RevisorSla())->revisar();
 
-        CLI::write('Alertas "por vencer" enviadas: ' . $resultado['por_vencer'], 'yellow');
-        CLI::write('Alertas "vencido" enviadas:    ' . $resultado['vencido'], 'red');
-        CLI::write('Revisión de SLA completada (' . date('d-m-Y H:i') . ').', 'green');
+        CLI::write('SLA "por vencer" enviadas:   ' . $resultado['por_vencer'], 'yellow');
+        CLI::write('SLA "vencido" enviadas:      ' . $resultado['vencido'], 'red');
+        CLI::write('OLA "por vencer" enviadas:   ' . $resultado['ola_por_vencer'], 'yellow');
+        CLI::write('OLA "vencido" enviadas:      ' . $resultado['ola_vencido'], 'red');
+        CLI::write('Revisión de SLA/OLA completada (' . date('d-m-Y H:i') . ').', 'green');
     }
 }
