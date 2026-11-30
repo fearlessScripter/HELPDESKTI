@@ -22,11 +22,14 @@ $active = $active ?? 'inicio';
         <span>Tickets</span>
     </a>
 
-    <!-- Problemas frecuentes (autoservicio N0): visible para todos -->
+    <!-- Problemas frecuentes (autoservicio N0): para Solicitante y Administrador.
+         El Técnico no lo usa: ya cuenta con la Base de conocimientos. -->
+    <?php if ($rol !== 'Técnico'): ?>
     <a href="<?= base_url('/problemas-frecuentes') ?>" class="<?= $active === 'problemas_frecuentes' ? 'active' : '' ?>">
         <i class="bi bi-life-preserver"></i>
         <span>Problemas frecuentes</span>
     </a>
+    <?php endif; ?>
 
     <!-- Usuarios: Solo Administrador -->
     <?php if ($rol === 'Administrador'): ?>

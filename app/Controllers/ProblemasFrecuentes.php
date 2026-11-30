@@ -45,12 +45,26 @@ class ProblemasFrecuentes extends BaseController
     }
 
     /**
+     * El Técnico no utiliza el autoservicio: tiene la Base de conocimientos.
+     * Se le niega el acceso a toda la sección, incluso escribiendo la URL.
+     */
+    private function bloqueoTecnico(array $data)
+    {
+        if (($data['rol'] ?? '') === 'Técnico') {
+            session()->setFlashdata('error', 'La sección Problemas frecuentes es de autoservicio para los solicitantes.');
+            return redirect()->to('/dashboard');
+        }
+        return null;
+    }
+
+    /**
      * Listado de artículos públicos (N0) con búsqueda por texto.
      */
     public function index()
     {
         $data = $this->datosSesion();
         if (!$data) return redirect()->to('/auth');
+        if ($r = $this->bloqueoTecnico($data)) return $r;
 
         $q = trim((string)$this->request->getGet('q'));
 
@@ -81,6 +95,7 @@ class ProblemasFrecuentes extends BaseController
     {
         $data = $this->datosSesion();
         if (!$data) return redirect()->to('/auth');
+        if ($r = $this->bloqueoTecnico($data)) return $r;
 
         $articulo = $this->kbModel->find((int)$id);
         if (!$articulo) {
@@ -106,6 +121,10 @@ class ProblemasFrecuentes extends BaseController
         $session = session();
         if (!$session->get('isLoggedIn')) {
             return $this->response->setStatusCode(401)->setJSON(['sugerencias' => []]);
+        }
+        // El Técnico no usa el autoservicio: no recibe sugerencias.
+        if ($session->get('rol') === 'Técnico') {
+            return $this->response->setJSON(['sugerencias' => []]);
         }
 
         $q = trim((string)$this->request->getGet('q'));
@@ -142,6 +161,7 @@ class ProblemasFrecuentes extends BaseController
     {
         $data = $this->datosSesion();
         if (!$data) return redirect()->to('/auth');
+        if ($r = $this->bloqueoTecnico($data)) return $r;
 
         $idArticulo = (int)$this->request->getPost('id_articulo');
         $asunto     = trim((string)$this->request->getPost('asunto_texto'));

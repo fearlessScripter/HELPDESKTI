@@ -95,7 +95,7 @@ $asignables = $totalTickets - (int)$previa['sin_candidatos'];
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white pt-3 pb-2 border-bottom d-flex justify-content-between align-items-center">
                 <h6 class="fw-bold mb-0"><i class="bi bi-list-check me-2 text-primary"></i>Propuesta de asignación</h6>
-                <span class="small text-muted">Orden: prioridad y antigüedad</span>
+                <span class="small text-muted">Orden: prioridad y antiguedad</span>
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
