@@ -28,6 +28,9 @@ class Tickets extends BaseController
     protected TicketAsignacionModel $asignacionModel;
     protected TicketProveedorModel $proveedorModel;
 
+    /** Longitud máxima del motivo en asignaciones y escalamientos (nivel y proveedor). */
+    private const MAX_MOTIVO = 255;
+
     public function __construct()
     {
         $this->notificador       = new Notificador();
@@ -63,6 +66,48 @@ class Tickets extends BaseController
             'notificaciones' => $notificaciones,
             'conteoNoLeidas' => $conteoNoLeidas,
         ];
+    }
+
+    /**
+     * En registros creados antes de la corrección, el motivo de un escalamiento
+     * quedó guardado dos veces: en "Ticket Escalado" y también en "Ticket Asignado"
+     * o "Ticket sin asignar". Aquí se oculta la copia al mostrar el historial; el
+     * dato almacenado no se modifica.
+     */
+    private function ocultarMotivoDuplicado(array $historial): array
+    {
+        $motivosEscalado = [];
+        foreach ($historial as $h) {
+            if (($h['accion'] ?? '') === 'Ticket Escalado'
+                && preg_match('/ Motivo:\s*(.+)$/us', (string)($h['descripcion'] ?? ''), $m)) {
+                $motivosEscalado[] = trim($m[1]);
+            }
+        }
+        if ($motivosEscalado === []) {
+            return $historial;
+        }
+
+        foreach ($historial as &$h) {
+            $accion = (string)($h['accion'] ?? '');
+            $desc   = (string)($h['descripcion'] ?? '');
+
+            // Solo las asignaciones automáticas de un escalamiento llevan
+            // "por asignación automática" y "Antes estaba con". Las reasignaciones
+            // manuales conservan su motivo.
+            if ($accion === 'Ticket Asignado'
+                && str_contains($desc, 'por asignación automática')
+                && preg_match('/ Motivo:\s*(.*?)\s*Estado: En Proceso\.\s*$/us', $desc, $m)
+                && in_array(trim($m[1]), $motivosEscalado, true)) {
+                $h['descripcion'] = preg_replace('/ Motivo:\s*.*?(?=\s*Estado: En Proceso\.\s*$)/us', '', $desc);
+            } elseif ($accion === 'Ticket sin asignar'
+                && preg_match('/ Motivo:\s*(.*)$/us', $desc, $m)
+                && in_array(trim($m[1]), $motivosEscalado, true)) {
+                $h['descripcion'] = preg_replace('/ Motivo:\s*.*$/us', '', $desc);
+            }
+        }
+        unset($h);
+
+        return $historial;
     }
 
     /**
@@ -322,6 +367,7 @@ class Tickets extends BaseController
         $data['ticket'] = $ticket;
         $data['ticket_id'] = $ticket['codigo_ticket'];
         $data['historial'] = $this->historialModel->getHistorialPorTicket((int)$ticket['id_ticket']);
+        $data['historial'] = $this->ocultarMotivoDuplicado($data['historial']);
         $data['tecnicos']  = $this->usuarioModel->getTecnicos();
 
         // Trazabilidad por nivel (solo Administrador) y casos con proveedor (N4)
@@ -370,7 +416,7 @@ class Tickets extends BaseController
 
         $idTicket  = (int)$this->request->getPost('id_ticket');
         $idTecnico = (int)$this->request->getPost('id_tecnico');
-        $motivo    = trim((string)$this->request->getPost('motivo'));
+        $motivo    = mb_substr(trim((string)$this->request->getPost('motivo')), 0, self::MAX_MOTIVO);
 
         $resultado = $this->asignador->asignar(
             $idTicket,
@@ -495,7 +541,7 @@ class Tickets extends BaseController
         }
 
         $idTicket = (int)$this->request->getPost('id_ticket');
-        $motivo   = trim((string)$this->request->getPost('motivo'));
+        $motivo   = mb_substr(trim((string)$this->request->getPost('motivo')), 0, self::MAX_MOTIVO);
         $ticket   = $this->ticketModel->find($idTicket);
 
         if (!$ticket) {
@@ -585,7 +631,7 @@ class Tickets extends BaseController
         $idTicket   = (int)$this->request->getPost('id_ticket');
         $proveedor  = trim((string)$this->request->getPost('proveedor'));
         $numeroCaso = trim((string)$this->request->getPost('numero_caso'));
-        $motivo     = trim((string)$this->request->getPost('motivo'));
+        $motivo     = mb_substr(trim((string)$this->request->getPost('motivo')), 0, self::MAX_MOTIVO);
         $ticket     = $this->ticketModel->find($idTicket);
 
         if (!$ticket) {

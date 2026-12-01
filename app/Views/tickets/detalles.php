@@ -16,6 +16,9 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
 
     /* El asunto puede ser largo: se parte en varias líneas, nunca se corta */
     .asunto-detalle { overflow-wrap: anywhere; word-break: break-word; }
+
+    /* Las descripciones del historial (incluyen el motivo) tampoco deben desbordar la tarjeta */
+    .descripcion-historial { overflow-wrap: anywhere; word-break: break-word; }
 </style>
 <?= $this->endSection() ?>
 
@@ -96,7 +99,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                             <strong><?= esc($h['accion']) ?></strong>
                                             <small class="text-muted"><?= esc(fecha_hora($h['fecha_registro'])) ?></small>
                                         </div>
-                                        <p class="mb-1 text-secondary small"><?= esc($descripcionVisible((string)$h['descripcion'])) ?></p>
+                                        <p class="mb-1 text-secondary small descripcion-historial"><?= esc($descripcionVisible((string)$h['descripcion'])) ?></p>
                                         <small class="text-muted">Por: <?= esc(nombre_con_rol($h['usuario_nombre'], $h['usuario_rol'])) ?></small>
                                     </div>
                                     <?php endforeach; ?>
@@ -136,7 +139,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                                     <span class="badge bg-info text-dark ms-1" title="Asignación automática">Auto</span>
                                                 <?php endif; ?>
                                                 <?php if (!empty($a['motivo'])): ?>
-                                                    <div class="small text-muted"><?= esc($a['motivo']) ?></div>
+                                                    <div class="small text-muted"><span class="motivo-resumen" title="<?= esc($a['motivo']) ?>"><?= esc($a['motivo']) ?></span></div>
                                                 <?php endif; ?>
                                             </td>
                                             <td class="small"><?= esc(fecha_hora($a['fecha_inicio'])) ?></td>
@@ -180,7 +183,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                         <tr>
                                             <td class="fw-semibold"><?= esc($p['proveedor']) ?></td>
                                             <td><?= esc($p['numero_caso']) ?></td>
-                                            <td class="small"><?= esc($p['motivo']) ?></td>
+                                            <td class="small"><span class="motivo-resumen" title="<?= esc($p['motivo']) ?>"><?= esc($p['motivo']) ?></span></td>
                                             <td class="small">
                                                 <?= esc(fecha_hora($p['fecha'])) ?>
                                                 <div class="text-muted"><?= esc($p['usuario_nombre'] ?? '') ?></div>
@@ -503,7 +506,8 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                         disponible de ese nivel con menor carga. El SLA no se reinicia.
                     </p>
                     <label class="form-label fw-bold">Motivo del escalamiento <span class="text-danger">*</span></label>
-                    <textarea class="form-control" name="motivo" rows="3" required placeholder="Ej: se requiere especialista en redes..."></textarea>
+                    <textarea class="form-control" name="motivo" rows="3" maxlength="255" required placeholder="Ej: se requiere especialista en redes..."></textarea>
+                    <div class="form-text">Máximo 255 caracteres.</div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -542,7 +546,8 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                     </div>
                     <div class="mb-1">
                         <label class="form-label fw-bold">Motivo <span class="text-danger">*</span></label>
-                        <textarea class="form-control" name="motivo" rows="3" required placeholder="Ej: falla física que requiere reemplazo del equipo..."></textarea>
+                        <textarea class="form-control" name="motivo" rows="3" maxlength="255" required placeholder="Ej: falla física que requiere reemplazo del equipo..."></textarea>
+                        <div class="form-text">Máximo 255 caracteres.</div>
                     </div>
                 </div>
                 <div class="modal-footer">

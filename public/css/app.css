@@ -158,6 +158,20 @@ body {
     vertical-align: middle;
 }
 
+/*
+ * Motivo en las tablas de trazabilidad: una sola línea con puntos suspensivos,
+ * igual que el asunto en los listados. El texto completo se muestra al pasar el
+ * mouse (atributo title). El dato en la base de datos nunca se recorta.
+ */
+.motivo-resumen {
+    display: inline-block;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
 /* Icono "workflow" (estilo Lucide) para la asignación automática de tickets. */
 .icono-workflow {
     width: 1em;

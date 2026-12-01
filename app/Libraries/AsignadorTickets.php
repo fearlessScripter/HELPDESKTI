@@ -226,7 +226,9 @@ class AsignadorTickets
                 $detalle .= " Antes estaba con {$antes['nombre_completo']}.";
             }
         }
-        if ($motivo !== null && $motivo !== '') {
+        // En un escalamiento el motivo ya quedó narrado en el registro "Ticket Escalado":
+        // repetirlo en "Ticket Asignado" duplicaba la misma información en la trazabilidad.
+        if ($tipo !== 'escalamiento' && $motivo !== null && $motivo !== '') {
             $detalle .= " Motivo: {$motivo}";
         }
         $detalle .= ' Estado: En Proceso.';
@@ -295,13 +297,19 @@ class AsignadorTickets
 
             $anterior = !empty($ticket['id_tecnico_asignado']) ? (int)$ticket['id_tecnico_asignado'] : null;
 
+            // En un escalamiento el motivo ya quedó narrado en "Ticket Escalado";
+            // repetirlo aquí (o en "Ticket Asignado") lo duplicaría en la trazabilidad.
+            $motivoDetalle = ($tipoForzado !== 'escalamiento' && $motivo !== null && $motivo !== '')
+                ? " Motivo: {$motivo}"
+                : '';
+
             if ($anterior !== null) {
                 $this->historialModel->registrarAccion(
                     $idTicket,
                     $idUsuarioAccion,
                     'Ticket sin asignar',
                     "El ticket quedó sin técnico en N{$nivel} porque no había ninguno disponible. Quedó Pendiente para asignación manual."
-                        . ($motivo !== null && $motivo !== '' ? " Motivo: {$motivo}" : '')
+                        . $motivoDetalle
                 );
             }
 
