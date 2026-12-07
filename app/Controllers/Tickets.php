@@ -174,6 +174,8 @@ class Tickets extends BaseController
         if (!$this->puedeCrearTickets($data)) return redirect()->to('/dashboard');
 
         $data['areas'] = $this->areaModel->getActivas();
+        // Si viene desde "Problemas frecuentes" (?asunto=...), se precarga el asunto.
+        $data['asuntoPrellenado'] = mb_substr(trim((string)$this->request->getGet('asunto')), 0, 200);
         // Token de envío único: identifica ESTE formulario abierto (ver crear())
         $data['tokenEnvio'] = bin2hex(random_bytes(16));
         return view('tickets/nuevo', $data);
@@ -386,8 +388,9 @@ class Tickets extends BaseController
         $data['proveedores'] = [];
         if (in_array($data['rol'], ['Administrador', 'Técnico'], true)) {
             $data['proveedores'] = $this->proveedorModel
-                ->select('ticket_proveedores.*, usuarios.nombre_completo AS usuario_nombre')
+                ->select('ticket_proveedores.*, usuarios.nombre_completo AS usuario_nombre, cierre.nombre_completo AS cierre_nombre')
                 ->join('usuarios', 'usuarios.id_usuario = ticket_proveedores.id_usuario', 'left')
+                ->join('usuarios AS cierre', 'cierre.id_usuario = ticket_proveedores.id_usuario_cierre', 'left')
                 ->where('id_ticket', (int)$ticket['id_ticket'])
                 ->orderBy('fecha', 'ASC')
                 ->findAll();
@@ -423,6 +426,62 @@ class Tickets extends BaseController
             $idTecnico,
             $data['id_usuario'],
             $motivo !== '' ? $motivo : null
+        );
+
+        if (!$resultado['ok']) {
+            session()->setFlashdata('error', $resultado['mensaje']);
+            return redirect()->back();
+        }
+
+        $this->asignador->notificarAsignacion(
+            $resultado['ticket'],
+            (int)$resultado['tecnico']['id_usuario'],
+            $resultado['anterior']
+        );
+
+        session()->setFlashdata('success', $resultado['mensaje']);
+        return redirect()->back();
+    }
+
+    /**
+     * Reasignación manual (solo Administrador): cambia el técnico dueño de un
+     * ticket En Proceso por otro técnico activo, disponible y del mismo nivel.
+     * No cambia el nivel, la prioridad ni el SLA, y no reinicia fecha_asignacion.
+     */
+    public function reasignar()
+    {
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+        if ($data['rol'] !== 'Administrador') {
+            session()->setFlashdata('error', 'Solo los administradores pueden reasignar tickets.');
+            return redirect()->to('/dashboard');
+        }
+
+        $idTicket  = (int)$this->request->getPost('id_ticket');
+        $idTecnico = (int)$this->request->getPost('id_tecnico');
+        $motivo    = mb_substr(trim((string)$this->request->getPost('motivo')), 0, self::MAX_MOTIVO);
+
+        $ticket = $this->ticketModel->find($idTicket);
+        if (!$ticket) {
+            session()->setFlashdata('error', 'Ticket no encontrado.');
+            return redirect()->back();
+        }
+        if ((int)$ticket['id_estado'] !== 2 || empty($ticket['id_tecnico_asignado'])) {
+            session()->setFlashdata('error', 'Solo se pueden reasignar tickets En Proceso que ya tengan técnico.');
+            return redirect()->back();
+        }
+        if ($motivo === '') {
+            session()->setFlashdata('error', 'Debes indicar el motivo de la reasignación.');
+            return redirect()->back();
+        }
+
+        $resultado = $this->asignador->asignar(
+            $idTicket,
+            $idTecnico,
+            $data['id_usuario'],
+            $motivo,
+            false,
+            'reasignacion'
         );
 
         if (!$resultado['ok']) {
@@ -526,17 +585,18 @@ class Tickets extends BaseController
     }
 
     /**
-     * Escalamiento de nivel: SOLO el técnico dueño del ticket, de a un nivel por vez.
-     * Al escalar, el ticket pasa al mejor técnico disponible del nuevo nivel; si no
-     * hay ninguno, queda Pendiente y se avisa a los administradores.
+     * Escalamiento de nivel: lo puede hacer el técnico dueño del ticket o el
+     * administrador, de a un nivel por vez. Al escalar, el ticket pasa al mejor
+     * técnico disponible del nuevo nivel; si no hay ninguno, queda Pendiente y
+     * se avisa a los administradores.
      */
     public function escalar()
     {
         $data = $this->getSessionData();
         if (!$data) return redirect()->to('/auth');
 
-        if ($data['rol'] !== 'Técnico') {
-            session()->setFlashdata('error', 'Solo el técnico asignado puede escalar el ticket.');
+        if (!in_array($data['rol'], ['Técnico', 'Administrador'], true)) {
+            session()->setFlashdata('error', 'No tienes permiso para escalar tickets.');
             return redirect()->back();
         }
 
@@ -552,25 +612,36 @@ class Tickets extends BaseController
             session()->setFlashdata('error', 'Solo se puede escalar un ticket En Proceso.');
             return redirect()->back();
         }
-        if ((int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
-            session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede escalarlo.');
+        if ($data['rol'] === 'Técnico') {
+            if ((int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
+                session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede escalarlo.');
+                return redirect()->back();
+            }
+        } elseif (empty($ticket['id_tecnico_asignado'])) {
+            session()->setFlashdata('error', 'El ticket debe estar asignado a un técnico para poder escalarlo.');
             return redirect()->back();
         }
 
         $nivel = (int)($ticket['nivel_actual'] ?? 1);
         if ($nivel >= 3) {
-            session()->setFlashdata('error', 'El ticket ya está en N3. Para involucrar al proveedor usa "Escalar a proveedor".');
+            session()->setFlashdata('error', $data['rol'] === 'Administrador'
+                ? 'El ticket ya está en N3; no hay un nivel superior. El caso con proveedor lo registra el técnico dueño.'
+                : 'El ticket ya está en N3. Para involucrar al proveedor usa "Escalar a proveedor".');
             return redirect()->back();
         }
 
-        // Solo escala quien realmente pertenece al nivel actual del ticket.
-        $tecnicoDuenio = $this->usuarioModel->find($data['id_usuario']);
-        if ($tecnicoDuenio === null || (int)($tecnicoDuenio['nivel_soporte'] ?? 1) !== $nivel) {
-            session()->setFlashdata('error', 'Tu nivel de soporte no coincide con el nivel actual del ticket: no puedes escalarlo.');
-            return redirect()->back();
+        // El técnico solo puede escalar si su nivel coincide con el del ticket.
+        // El administrador puede escalar cualquier ticket En Proceso.
+        if ($data['rol'] === 'Técnico') {
+            $tecnicoDuenio = $this->usuarioModel->find($data['id_usuario']);
+            if ($tecnicoDuenio === null || (int)($tecnicoDuenio['nivel_soporte'] ?? 1) !== $nivel) {
+                session()->setFlashdata('error', 'Tu nivel de soporte no coincide con el nivel actual del ticket: no puedes escalarlo.');
+                return redirect()->back();
+            }
         }
 
         $nuevoNivel = $nivel + 1;
+        $etiquetaRol = $data['rol'] === 'Administrador' ? 'el administrador' : 'el técnico';
 
         // Sube el nivel del ticket (el único cambio de nivel permitido)
         $this->ticketModel->update($idTicket, ['nivel_actual' => $nuevoNivel]);
@@ -579,7 +650,7 @@ class Tickets extends BaseController
             $idTicket,
             $data['id_usuario'],
             'Ticket Escalado',
-            "Escalado de N{$nivel} a N{$nuevoNivel} por el técnico {$data['nombre']}."
+            "Escalado de N{$nivel} a N{$nuevoNivel} por {$etiquetaRol} {$data['nombre']}."
                 . ($motivo !== '' ? " Motivo: {$motivo}" : '')
         );
 
@@ -616,15 +687,16 @@ class Tickets extends BaseController
 
     /**
      * Escalamiento a proveedor externo (N4): registra el caso sin cambiar el nivel,
-     * el dueño ni el SLA del ticket.
+     * el dueño ni el SLA del ticket. Puede hacerlo el técnico dueño o el
+     * administrador (supervisión), siempre en un ticket N3 En Proceso.
      */
     public function escalarProveedor()
     {
         $data = $this->getSessionData();
         if (!$data) return redirect()->to('/auth');
 
-        if ($data['rol'] !== 'Técnico') {
-            session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede registrar un caso con el proveedor.');
+        if (!in_array($data['rol'], ['Técnico', 'Administrador'], true)) {
+            session()->setFlashdata('error', 'No tienes permiso para registrar un caso con el proveedor.');
             return redirect()->back();
         }
 
@@ -638,8 +710,16 @@ class Tickets extends BaseController
             session()->setFlashdata('error', 'Ticket no encontrado.');
             return redirect()->back();
         }
-        if ((int)$ticket['id_estado'] !== 2 || (int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
-            session()->setFlashdata('error', 'Solo el técnico dueño de un ticket En Proceso puede escalar al proveedor.');
+        if ((int)$ticket['id_estado'] !== 2) {
+            session()->setFlashdata('error', 'Solo se puede escalar al proveedor un ticket En Proceso.');
+            return redirect()->back();
+        }
+        if ($data['rol'] === 'Técnico' && (int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
+            session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede escalar al proveedor.');
+            return redirect()->back();
+        }
+        if (empty($ticket['id_tecnico_asignado'])) {
+            session()->setFlashdata('error', 'El ticket debe estar asignado a un técnico antes de escalar al proveedor.');
             return redirect()->back();
         }
         if ((int)($ticket['nivel_actual'] ?? 1) !== 3) {
@@ -657,25 +737,115 @@ class Tickets extends BaseController
             'proveedor'   => mb_substr($proveedor, 0, 150),
             'numero_caso' => mb_substr($numeroCaso, 0, 100),
             'motivo'      => $motivo,
+            'estado'      => 'abierto',
             'fecha'       => $now,
             'id_usuario'  => $data['id_usuario'],
         ]);
 
+        $etiquetaRol = $data['rol'] === 'Administrador' ? 'el administrador' : 'el técnico';
         $this->historialModel->registrarAccion(
             $idTicket,
             $data['id_usuario'],
             'Escalado a Proveedor',
-            "Caso N4 con {$proveedor} (caso {$numeroCaso}). Motivo: {$motivo}. El nivel, el técnico dueño y el SLA no cambian."
+            "Caso N4 con {$proveedor} (caso {$numeroCaso}) registrado por {$etiquetaRol} {$data['nombre']}. "
+                . "Motivo: {$motivo}. El nivel, el técnico dueño y el SLA no cambian."
         );
 
-        $this->notificador->enviarAAdministradores(
-            "El ticket #{$ticket['codigo_ticket']} fue escalado al proveedor {$proveedor} (caso {$numeroCaso}).",
-            'alerta',
-            $idTicket
-        );
+        if ($data['rol'] === 'Administrador') {
+            $this->notificador->enviar(
+                (int)$ticket['id_tecnico_asignado'],
+                "El administrador registró un caso con el proveedor {$proveedor} (caso {$numeroCaso}) para el ticket #{$ticket['codigo_ticket']}.",
+                'info',
+                $idTicket
+            );
+        } else {
+            $this->notificador->enviarAAdministradores(
+                "El ticket #{$ticket['codigo_ticket']} fue escalado al proveedor {$proveedor} (caso {$numeroCaso}).",
+                'alerta',
+                $idTicket
+            );
+        }
 
         session()->setFlashdata('success', 'Caso con el proveedor registrado. El ticket sigue en N3 con el mismo técnico y SLA.');
         return redirect()->to('/tickets/detalles/' . $idTicket);
+    }
+
+    /**
+     * Cierra un caso con proveedor (N4) dejando la respuesta/solución entregada.
+     * No cambia el estado del ticket: el técnico dueño sigue siendo responsable
+     * de registrar la solución definitiva y el solicitante de cerrar el ticket.
+     */
+    public function cerrarProveedor()
+    {
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+
+        if (!in_array($data['rol'], ['Técnico', 'Administrador'], true)) {
+            session()->setFlashdata('error', 'No tienes permiso para cerrar casos de proveedor.');
+            return redirect()->back();
+        }
+
+        $idCaso   = (int)$this->request->getPost('id_caso_proveedor');
+        $solucion = trim((string)$this->request->getPost('solucion_proveedor'));
+
+        $caso = $this->proveedorModel->find($idCaso);
+        if (!$caso) {
+            session()->setFlashdata('error', 'El caso de proveedor indicado no existe.');
+            return redirect()->back();
+        }
+        if (($caso['estado'] ?? 'abierto') !== 'abierto') {
+            session()->setFlashdata('error', 'Ese caso con proveedor ya está cerrado.');
+            return redirect()->back();
+        }
+
+        $ticket = $this->ticketModel->find((int)$caso['id_ticket']);
+        if (!$ticket) {
+            session()->setFlashdata('error', 'El ticket asociado al caso no existe.');
+            return redirect()->back();
+        }
+        if ($data['rol'] === 'Técnico' && (int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
+            session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede cerrar este caso.');
+            return redirect()->back();
+        }
+        if ($solucion === '') {
+            session()->setFlashdata('error', 'Debes registrar la respuesta o solución entregada por el proveedor.');
+            return redirect()->back();
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $this->proveedorModel->update($idCaso, [
+            'estado'             => 'cerrado',
+            'fecha_cierre'       => $now,
+            'solucion_proveedor' => mb_substr($solucion, 0, 5000),
+            'id_usuario_cierre'  => $data['id_usuario'],
+        ]);
+
+        $etiquetaRol = $data['rol'] === 'Administrador' ? 'el administrador' : 'el técnico';
+        $this->historialModel->registrarAccion(
+            (int)$caso['id_ticket'],
+            $data['id_usuario'],
+            'Caso Proveedor Cerrado',
+            "Caso con {$caso['proveedor']} ({$caso['numero_caso']}) cerrado por {$etiquetaRol} {$data['nombre']}. "
+                . "Solución del proveedor: {$solucion}"
+        );
+
+        if ($data['rol'] === 'Administrador' && !empty($ticket['id_tecnico_asignado'])) {
+            $this->notificador->enviar(
+                (int)$ticket['id_tecnico_asignado'],
+                "El administrador cerró el caso con {$caso['proveedor']} del ticket #{$ticket['codigo_ticket']}. Ya puedes registrar la solución definitiva.",
+                'info',
+                (int)$caso['id_ticket']
+            );
+        } else {
+            $this->notificador->enviarAAdministradores(
+                "El caso con {$caso['proveedor']} del ticket #{$ticket['codigo_ticket']} fue cerrado.",
+                'info',
+                (int)$caso['id_ticket']
+            );
+        }
+
+        session()->setFlashdata('success', 'Caso con proveedor cerrado. El ticket sigue en N3: registra ahora la solución definitiva.');
+        return redirect()->to('/tickets/detalles/' . (int)$caso['id_ticket']);
     }
 
     public function resolver()

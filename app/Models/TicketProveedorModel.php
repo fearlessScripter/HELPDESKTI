@@ -19,6 +19,10 @@ class TicketProveedorModel extends Model
         'proveedor',
         'numero_caso',
         'motivo',
+        'estado',
+        'fecha_cierre',
+        'solucion_proveedor',
+        'id_usuario_cierre',
         'fecha',
         'id_usuario',
     ];

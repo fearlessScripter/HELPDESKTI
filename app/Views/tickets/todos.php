@@ -85,10 +85,10 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                             </td>
                             <td class="text-center">
                                 <?php
-                                    // "Asignar" solo en Pendientes, o En Proceso con el dueño No disponible.
-                                    $estadoT       = (int)$t['id_estado'];
-                                    $duenioAusente = $estadoT === 2 && (int)($t['tecnico_disponible'] ?? 1) === 0;
-                                    $puedeAsignar  = $rol === 'Administrador' && ($estadoT === 1 || $duenioAusente);
+                                    $estadoT          = (int)$t['id_estado'];
+                                    $puedeAsignar     = $rol === 'Administrador' && $estadoT === 1;
+                                    $puedeReasignar   = $rol === 'Administrador' && $estadoT === 2 && !empty($t['id_tecnico_asignado']);
+                                    $puedeEscalarAdm  = $puedeReasignar && (int)($t['nivel_actual'] ?? 1) < 3;
                                 ?>
                                 <div class="btn-group btn-group-sm">
                                     <a href="<?= base_url('/tickets/detalles/' . $t['id_ticket']) ?>" class="btn btn-outline-secondary" title="Ver Detalles">
@@ -98,6 +98,15 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                                     <button class="btn btn-primary fw-bold" data-bs-toggle="modal" data-bs-target="#modalAsignarTodos<?= $t['id_ticket'] ?>">
                                         <i class="bi bi-person-check"></i> Asignar
                                     </button>
+                                    <?php elseif ($puedeReasignar): ?>
+                                    <button class="btn btn-warning text-dark fw-bold" data-bs-toggle="modal" data-bs-target="#modalReasignarTodos<?= $t['id_ticket'] ?>">
+                                        <i class="bi bi-arrow-left-right"></i> Reasignar
+                                    </button>
+                                    <?php if ($puedeEscalarAdm): ?>
+                                    <button class="btn btn-outline-warning text-dark fw-bold" data-bs-toggle="modal" data-bs-target="#modalEscalarAdminTodos<?= $t['id_ticket'] ?>">
+                                        <i class="bi bi-arrow-up-circle"></i> Escalar
+                                    </button>
+                                    <?php endif; ?>
                                     <?php endif; ?>
                                 </div>
 
@@ -133,13 +142,9 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                                                         <?php endif; ?>
                                                     </select>
                                                     <div class="mt-3">
-                                                        <?php $motivoObligatorioT = $estadoT === 2; ?>
-                                                        <label class="form-label small fw-semibold text-muted mb-1">
-                                                            Motivo <?= $motivoObligatorioT ? '<span class="text-danger">*</span>' : '(opcional)' ?>
-                                                        </label>
+                                                        <label class="form-label small fw-semibold text-muted mb-1">Motivo (opcional)</label>
                                                         <input type="text" class="form-control form-control-sm" name="motivo" maxlength="255"
-                                                               <?= $motivoObligatorioT ? 'required' : '' ?>
-                                                               placeholder="<?= $motivoObligatorioT ? 'Ej: técnico ausente por vacaciones' : 'Ej: especialidad del técnico' ?>">
+                                                               placeholder="Ej: especialidad del técnico">
                                                     </div>
                                                 </div>
                                                 <div class="modal-footer">
@@ -150,6 +155,91 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                                         </div>
                                     </div>
                                 </div>
+                                <?php endif; ?>
+
+                                <?php if ($puedeReasignar): ?>
+                                <!-- Modal Reasignar (admin) -->
+                                <div class="modal fade" id="modalReasignarTodos<?= $t['id_ticket'] ?>" tabindex="-1" aria-hidden="true">
+                                    <div class="modal-dialog text-start">
+                                        <div class="modal-content">
+                                            <form action="<?= base_url('/tickets/reasignar') ?>" method="post">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="id_ticket" value="<?= $t['id_ticket'] ?>">
+                                                <div class="modal-header">
+                                                    <h5 class="modal-title fw-bold">Reasignar Ticket #<?= esc($t['codigo_ticket']) ?></h5>
+                                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                                                </div>
+                                                <div class="modal-body">
+                                                    <p class="small text-muted mb-3">
+                                                        Ticket en <strong>N<?= (int)($t['nivel_actual'] ?? 1) ?></strong>.
+                                                        Solo se pueden elegir técnicos activos, disponibles y de ese mismo nivel.
+                                                    </p>
+                                                    <div class="mb-3">
+                                                        <label class="form-label fw-bold">Nuevo técnico <span class="text-danger">*</span></label>
+                                                        <select class="form-select" name="id_tecnico" required>
+                                                            <option value="" selected disabled>Selecciona un técnico...</option>
+                                                            <?php if (!empty($tecnicos)): ?>
+                                                                <?php foreach ($tecnicos as $tec): ?>
+                                                                    <?php
+                                                                        $esActual     = (int)($t['id_tecnico_asignado'] ?? 0) === (int)$tec['id_usuario'];
+                                                                        $mismoNivel   = (int)($tec['nivel_soporte'] ?? 1) === (int)($t['nivel_actual'] ?? 1);
+                                                                        $noDisponible = (int)($tec['disponible'] ?? 1) !== 1;
+                                                                        $habilitado   = $mismoNivel && !$noDisponible && !$esActual;
+                                                                    ?>
+                                                                    <option value="<?= esc($tec['id_usuario']) ?>" <?= $habilitado ? '' : 'disabled' ?>>
+                                                                        <?= esc($tec['nombre_completo']) ?> · N<?= (int)($tec['nivel_soporte'] ?? 1) ?><?= $esActual ? ' · Actual' : '' ?><?= $noDisponible ? ' · No disponible' : '' ?>
+                                                                    </option>
+                                                                <?php endforeach; ?>
+                                                            <?php endif; ?>
+                                                        </select>
+                                                    </div>
+                                                    <div class="mb-1">
+                                                        <label class="form-label small fw-semibold text-muted mb-1">Motivo <span class="text-danger">*</span></label>
+                                                        <input type="text" class="form-control form-control-sm" name="motivo" maxlength="255" required
+                                                               placeholder="Ej: el técnico actual no puede continuar">
+                                                    </div>
+                                                </div>
+                                                <div class="modal-footer">
+                                                    <button type="button" class="btn btn-light fw-bold" data-bs-dismiss="modal">Cancelar</button>
+                                                    <button type="submit" class="btn btn-warning text-dark fw-bold">Confirmar Reasignación</button>
+                                                </div>
+                                            </form>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <?php if ($puedeEscalarAdm): ?>
+                                <!-- Modal Escalar (admin) -->
+                                <div class="modal fade" id="modalEscalarAdminTodos<?= $t['id_ticket'] ?>" tabindex="-1" aria-hidden="true">
+                                    <div class="modal-dialog text-start">
+                                        <div class="modal-content">
+                                            <form action="<?= base_url('/tickets/escalar') ?>" method="post">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="id_ticket" value="<?= $t['id_ticket'] ?>">
+                                                <div class="modal-header">
+                                                    <h5 class="modal-title fw-bold">Escalar Ticket #<?= esc($t['codigo_ticket']) ?></h5>
+                                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                                                </div>
+                                                <div class="modal-body">
+                                                    <p class="small text-muted mb-3">
+                                                        El ticket sube de <strong>N<?= (int)($t['nivel_actual'] ?? 1) ?></strong> a
+                                                        <strong>N<?= (int)($t['nivel_actual'] ?? 1) + 1 ?></strong> y se asigna al técnico
+                                                        disponible de ese nivel con menor carga. El SLA no se reinicia.
+                                                    </p>
+                                                    <label class="form-label fw-bold">Motivo del escalamiento <span class="text-danger">*</span></label>
+                                                    <textarea class="form-control" name="motivo" rows="3" maxlength="255" required
+                                                              placeholder="Ej: se requiere un especialista de nivel superior..."></textarea>
+                                                    <div class="form-text">Máximo 255 caracteres.</div>
+                                                </div>
+                                                <div class="modal-footer">
+                                                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                                                    <button type="submit" class="btn btn-warning text-dark fw-bold">Confirmar Escalamiento</button>
+                                                </div>
+                                            </form>
+                                        </div>
+                                    </div>
+                                </div>
+                                <?php endif; ?>
                                 <?php endif; ?>
                             </td>
                         </tr>

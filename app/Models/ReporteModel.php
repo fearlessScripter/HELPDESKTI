@@ -324,12 +324,30 @@ class ReporteModel
             $b->where('n.fecha <=', $f['hasta'] . ' 23:59:59');
         }
 
-        $r = $b->select('COUNT(*) AS total, COUNT(DISTINCT n.id_usuario) AS usuarios', false)
-            ->get()->getRowArray() ?? [];
+        // Una atención por usuario/artículo/día (defensivo ante duplicados antiguos).
+        $r = $b->select(
+            'COUNT(DISTINCT n.id_usuario, n.id_articulo, DATE(n.fecha)) AS total, COUNT(DISTINCT n.id_usuario) AS usuarios',
+            false
+        )->get()->getRowArray() ?? [];
+
+        // Encuesta de utilidad de los artículos (independiente de las atenciones N0).
+        $v = $this->db->table('valoraciones_kb v');
+        if (!empty($f['desde'])) {
+            $v->where('v.fecha >=', $f['desde'] . ' 00:00:00');
+        }
+        if (!empty($f['hasta'])) {
+            $v->where('v.fecha <=', $f['hasta'] . ' 23:59:59');
+        }
+        $rv = $v->select(
+            'SUM(CASE WHEN v.util = 1 THEN 1 ELSE 0 END) AS utiles, SUM(CASE WHEN v.util = 0 THEN 1 ELSE 0 END) AS no_utiles',
+            false
+        )->get()->getRowArray() ?? [];
 
         return [
-            'total'    => (int)($r['total'] ?? 0),
-            'usuarios' => (int)($r['usuarios'] ?? 0),
+            'total'     => (int)($r['total'] ?? 0),
+            'usuarios'  => (int)($r['usuarios'] ?? 0),
+            'utiles'    => (int)($rv['utiles'] ?? 0),
+            'no_utiles' => (int)($rv['no_utiles'] ?? 0),
         ];
     }
 

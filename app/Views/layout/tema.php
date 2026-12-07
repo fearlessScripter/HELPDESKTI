@@ -85,6 +85,24 @@
     }
     [data-bs-theme="dark"] .btn-outline-success { --bs-btn-color: #75b798; --bs-btn-border-color: #75b798; }
     [data-bs-theme="dark"] .btn-outline-danger  { --bs-btn-color: #ea868f; --bs-btn-border-color: #ea868f; }
+    [data-bs-theme="dark"] .btn-outline-warning {
+        --bs-btn-color: #ffda6a; --bs-btn-border-color: #ffc107;
+        --bs-btn-hover-bg: #ffc107; --bs-btn-hover-border-color: #ffc107; --bs-btn-hover-color: #000;
+        --bs-btn-active-bg: #ffc107; --bs-btn-active-border-color: #ffc107; --bs-btn-active-color: #000;
+    }
+    /* "Escalar" usa text-dark para leerse en claro; en oscuro se fuerza el amarillo */
+    [data-bs-theme="dark"] .btn-outline-warning.text-dark { color: #ffda6a !important; border-color: #ffc107 !important; }
+    [data-bs-theme="dark"] .btn-outline-warning.text-dark:hover,
+    [data-bs-theme="dark"] .btn-outline-warning.text-dark:focus,
+    [data-bs-theme="dark"] .btn-outline-warning.text-dark:active {
+        color: #212529 !important; background-color: #ffc107 !important; border-color: #ffc107 !important;
+    }
+    [data-bs-theme="dark"] .btn-outline-dark {
+        --bs-btn-color: #dee2e6; --bs-btn-border-color: #adb5bd;
+        --bs-btn-hover-bg: #f8f9fa; --bs-btn-hover-border-color: #f8f9fa; --bs-btn-hover-color: #212529;
+        --bs-btn-active-bg: #e9ecef; --bs-btn-active-border-color: #e9ecef; --bs-btn-active-color: #212529;
+        --bs-btn-disabled-color: #6c757d; --bs-btn-disabled-border-color: #495057;
+    }
 
     /* Detalle del ticket: línea de tiempo del historial */
     [data-bs-theme="dark"] .timeline { border-left-color: var(--hd-borde); }

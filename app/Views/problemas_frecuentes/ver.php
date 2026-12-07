@@ -30,20 +30,46 @@ $this->setVar('topbar', ['pageTitle' => 'Problema Frecuente']);
                         <div class="card-body p-4">
                             <div class="text-secondary mb-4" style="white-space: pre-line; line-height: 1.7;"><?= esc($articulo['contenido']) ?></div>
 
-                            <div class="border-top pt-4 d-flex flex-wrap gap-2">
-                                <form action="<?= base_url('/problemas-frecuentes/resuelto') ?>" method="post" class="d-inline">
-                                    <?= csrf_field() ?>
-                                    <input type="hidden" name="id_articulo" value="<?= (int)$articulo['id_solucion'] ?>">
-                                    <input type="hidden" name="asunto_texto" value="<?= esc($articulo['titulo']) ?>">
-                                    <button type="submit" class="btn btn-success fw-bold">
-                                        <i class="bi bi-check2-circle me-1"></i> Esto resolvió mi problema
-                                    </button>
-                                </form>
-                                <?php if ($rol !== 'Técnico'): ?>
-                                <a href="<?= base_url('/tickets/nuevo') ?>" class="btn btn-outline-primary fw-semibold">
-                                    <i class="bi bi-ticket-detailed me-1"></i> No me ayudó, crear un ticket
-                                </a>
+                            <div class="border-top pt-4">
+                                <?php
+                                    $yaVoto = !empty($miValoracion);
+                                    $fueUtil = $yaVoto && (int)($miValoracion['util'] ?? 0) === 1;
+                                ?>
+                                <?php if ($yaVoto): ?>
+                                    <div class="alert <?= $fueUtil ? 'alert-success' : 'alert-warning' ?> py-2 small mb-3">
+                                        <i class="bi <?= $fueUtil ? 'bi-check2-circle' : 'bi-info-circle' ?> me-1"></i>
+                                        Ya respondiste: <strong><?= $fueUtil ? 'Sí me sirvió' : 'No me sirvió' ?></strong>.
+                                        Si cambias de opinión, usa el otro botón: siempre se guarda la última respuesta.
+                                    </div>
                                 <?php endif; ?>
+
+                                <h6 class="fw-bold mb-1">¿Esta solución resolvió tu problema?</h6>
+                                <p class="small text-muted mb-3">Tu respuesta nos ayuda a mejorar los problemas frecuentes.</p>
+                                <div class="d-flex flex-wrap gap-2">
+                                    <form action="<?= base_url('/problemas-frecuentes/resuelto') ?>" method="post" class="d-inline">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="id_articulo" value="<?= (int)$articulo['id_solucion'] ?>">
+                                        <input type="hidden" name="asunto_texto" value="<?= esc($articulo['titulo']) ?>">
+                                        <button type="submit" class="btn btn-success fw-bold" <?= $fueUtil ? 'disabled' : '' ?>>
+                                            <i class="bi bi-check2-circle me-1"></i>
+                                            <?= $fueUtil ? 'Ya marcaste que sí' : 'Sí, resolvió mi problema' ?>
+                                        </button>
+                                    </form>
+                                    <form action="<?= base_url('/problemas-frecuentes/no-resuelto') ?>" method="post" class="d-inline">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="id_articulo" value="<?= (int)$articulo['id_solucion'] ?>">
+                                        <input type="hidden" name="asunto_texto" value="<?= esc($articulo['titulo']) ?>">
+                                        <button type="submit" class="btn btn-outline-danger fw-semibold" <?= $yaVoto && !$fueUtil ? 'disabled' : '' ?>>
+                                            <i class="bi bi-x-circle me-1"></i>
+                                            <?= $yaVoto && !$fueUtil ? 'Ya marcaste que no' : 'No me sirvió' ?>
+                                        </button>
+                                    </form>
+                                    <?php if ($rol !== 'Técnico'): ?>
+                                    <a href="<?= base_url('/tickets/nuevo') ?>" class="btn btn-outline-primary fw-semibold">
+                                        <i class="bi bi-ticket-detailed me-1"></i> Crear un ticket
+                                    </a>
+                                    <?php endif; ?>
+                                </div>
                             </div>
                         </div>
                     </div>

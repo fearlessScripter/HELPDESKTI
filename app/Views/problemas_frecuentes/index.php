@@ -51,27 +51,16 @@ $this->setVar('topbar', ['pageTitle' => 'Problemas Frecuentes']);
                     </div>
 
                     <?php if (!empty($articulos)): ?>
-                        <div class="accordion shadow-sm" id="accordionFrecuentes">
-                            <?php foreach ($articulos as $index => $art): ?>
-                            <div class="accordion-item border-0 mb-2">
-                                <h2 class="accordion-header">
-                                    <button class="accordion-button <?= $index === 0 ? '' : 'collapsed' ?> fw-bold bg-white"
-                                            type="button" data-bs-toggle="collapse" data-bs-target="#frecuente<?= $art['id_solucion'] ?>">
-                                        <span class="badge bg-primary me-2"><?= esc($art['codigo_solucion']) ?></span>
-                                        <?= esc($art['titulo']) ?>
-                                    </button>
-                                </h2>
-                                <div id="frecuente<?= $art['id_solucion'] ?>" class="accordion-collapse collapse <?= $index === 0 ? 'show' : '' ?>"
-                                     data-bs-parent="#accordionFrecuentes">
-                                    <div class="accordion-body">
-                                        <p class="text-secondary mb-3" style="white-space: pre-line;"><?= esc($art['contenido']) ?></p>
-                                        <a href="<?= base_url('/problemas-frecuentes/ver/' . (int)$art['id_solucion']) ?>"
-                                           class="btn btn-sm btn-success fw-semibold">
-                                            <i class="bi bi-check2-circle me-1"></i> Ver y marcar como resuelto
-                                        </a>
-                                    </div>
-                                </div>
-                            </div>
+                        <div class="list-group shadow-sm">
+                            <?php foreach ($articulos as $art): ?>
+                            <a href="<?= base_url('/problemas-frecuentes/ver/' . (int)$art['id_solucion']) ?>"
+                               class="list-group-item list-group-item-action d-flex align-items-center justify-content-between gap-3 py-3">
+                                <span class="d-flex align-items-center gap-2">
+                                    <span class="badge bg-primary"><?= esc($art['codigo_solucion']) ?></span>
+                                    <span class="fw-semibold"><?= esc($art['titulo']) ?></span>
+                                </span>
+                                <i class="bi bi-chevron-right text-muted"></i>
+                            </a>
                             <?php endforeach; ?>
                         </div>
                     <?php else: ?>

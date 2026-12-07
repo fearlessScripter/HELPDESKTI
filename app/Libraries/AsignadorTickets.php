@@ -131,10 +131,11 @@ class AsignadorTickets
             return $this->error("El ticket ya está asignado a {$tecnico['nombre_completo']}.");
         }
 
-        // Ticket En Proceso: cambiar de dueño solo se permite en la excepción del
-        // técnico ausente (disponible = 0), con motivo, o como escalamiento.
+        // Ticket En Proceso: el administrador puede reasignar explícitamente
+        // entre técnicos del mismo nivel. Los demás cambios de dueño solo se
+        // permiten si el técnico actual está ausente o por escalamiento.
         $esEscalamiento = $tipo === 'escalamiento';
-        if ($anterior !== null && (int)$ticket['id_estado'] === 2 && !$esEscalamiento) {
+        if ($anterior !== null && (int)$ticket['id_estado'] === 2 && !$esEscalamiento && $tipo !== 'reasignacion') {
             $duenio = $this->usuarioModel->find($anterior);
             if ($duenio === null || (int)($duenio['disponible'] ?? 1) === 1) {
                 return $this->error('El ticket está En Proceso con un técnico disponible: solo puede cambiar de dueño si ese técnico está marcado como No disponible.');
@@ -159,6 +160,8 @@ class AsignadorTickets
                 $tipo = $nivelTicket > (int)$nivelAnterior ? 'escalamiento' : 'reasignacion';
             }
         }
+
+        $esReasignacion = $tipo === 'reasignacion';
 
         $db  = $this->ticketModel->db;
         $now = date('Y-m-d H:i:s');
@@ -215,7 +218,8 @@ class AsignadorTickets
             return $this->error('No se pudo guardar la asignación. Intenta nuevamente.');
         }
 
-        $detalle = "Asignado a {$tecnico['nombre_completo']} (N{$nivelTicket})";
+        $verbo   = $esReasignacion ? 'Reasignado' : 'Asignado';
+        $detalle = "{$verbo} a {$tecnico['nombre_completo']} (N{$nivelTicket})";
         if ($automatica) {
             $detalle .= " por asignación automática (carga previa: {$cargaPrevia}/{$capacidad})";
         }
@@ -229,15 +233,20 @@ class AsignadorTickets
         // En un escalamiento el motivo ya quedó narrado en el registro "Ticket Escalado":
         // repetirlo en "Ticket Asignado" duplicaba la misma información en la trazabilidad.
         if ($tipo !== 'escalamiento' && $motivo !== null && $motivo !== '') {
-            $detalle .= " Motivo: {$motivo}";
+            $detalle .= " Motivo: {$motivo}.";
         }
         $detalle .= ' Estado: En Proceso.';
 
-        $this->historialModel->registrarAccion($idTicket, $idUsuarioAccion, 'Ticket Asignado', $detalle);
+        $this->historialModel->registrarAccion(
+            $idTicket,
+            $idUsuarioAccion,
+            $esReasignacion ? 'Ticket Reasignado' : 'Ticket Asignado',
+            $detalle
+        );
 
         return [
             'ok'         => true,
-            'mensaje'    => "Ticket asignado a {$tecnico['nombre_completo']}.",
+            'mensaje'    => ($esReasignacion ? 'Ticket reasignado a ' : 'Ticket asignado a ') . $tecnico['nombre_completo'] . '.',
             'anterior'   => $anterior,
             'asignacion' => $idAsignacion,
             'tecnico'    => $tecnico,

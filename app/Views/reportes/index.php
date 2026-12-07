@@ -527,6 +527,14 @@ $this->setVar('topbar', [
                             <span class="text-muted">Tickets creados</span>
                             <span class="fw-semibold"><?= $r['total'] ?></span>
                         </div>
+                        <div class="d-flex justify-content-between small border-top mt-2 pt-2">
+                            <span class="text-muted">Valoraciones de artículos</span>
+                            <span class="fw-semibold">
+                                <span class="text-success"><?= (int)($n0['utiles'] ?? 0) ?> útiles</span>
+                                ·
+                                <span class="text-danger"><?= (int)($n0['no_utiles'] ?? 0) ?> no útiles</span>
+                            </span>
+                        </div>
                         <?php $totalAtenciones = (int)$n0['total'] + (int)$r['total']; ?>
                         <div class="d-flex justify-content-between small">
                             <span class="text-muted">% resuelto en N0</span>

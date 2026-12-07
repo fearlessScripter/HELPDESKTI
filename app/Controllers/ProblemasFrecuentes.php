@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Models\AtencionN0Model;
 use App\Models\BaseConocimientoModel;
 use App\Models\NotificacionModel;
+use App\Models\ValoracionKbModel;
 
 /**
  * "Problemas frecuentes": autoservicio de nivel N0.
@@ -18,12 +19,14 @@ class ProblemasFrecuentes extends BaseController
     protected BaseConocimientoModel $kbModel;
     protected AtencionN0Model $atencionModel;
     protected NotificacionModel $notifModel;
+    protected ValoracionKbModel $valoracionModel;
 
     public function __construct()
     {
         $this->kbModel      = new BaseConocimientoModel();
         $this->atencionModel = new AtencionN0Model();
         $this->notifModel   = new NotificacionModel();
+        $this->valoracionModel = new ValoracionKbModel();
     }
 
     private function datosSesion(): ?array
@@ -108,6 +111,10 @@ class ProblemasFrecuentes extends BaseController
         }
 
         $data['articulo'] = $articulo;
+        $data['miValoracion'] = $this->valoracionModel
+            ->where('id_articulo', (int)$articulo['id_solucion'])
+            ->where('id_usuario', $data['id_usuario'])
+            ->first();
 
         return view('problemas_frecuentes/ver', $data);
     }
@@ -177,14 +184,54 @@ class ProblemasFrecuentes extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
 
-        $this->atencionModel->insert([
-            'id_usuario'   => $data['id_usuario'],
-            'id_articulo'  => $idArticulo,
-            'asunto_texto' => $asunto !== '' ? mb_substr($asunto, 0, 200) : null,
-            'fecha'        => date('Y-m-d H:i:s'),
-        ]);
+        // Una sola atención N0 por usuario/artículo/día; si ya existía, no se duplica.
+        $this->atencionModel->registrarUtilHoy(
+            $data['id_usuario'],
+            $idArticulo,
+            $asunto !== '' ? mb_substr($asunto, 0, 200) : null
+        );
+
+        // Encuesta de utilidad: queda registrada para medir la calidad del artículo.
+        $this->valoracionModel->registrar($idArticulo, $data['id_usuario'], true);
 
         session()->setFlashdata('success', '¡Genial! Quedó registrado que la solución te sirvió. No necesitas crear un ticket.');
         return redirect()->to('/problemas-frecuentes');
+    }
+
+    /**
+     * Registra que el artículo NO resolvió el problema y lleva al formulario de
+     * ticket con el asunto del artículo precargado. La valoración negativa no
+     * crea una atención N0 (no evitó trabajo), pero sí mide la calidad del KB.
+     */
+    public function noResuelto()
+    {
+        $data = $this->datosSesion();
+        if (!$data) return redirect()->to('/auth');
+        if ($r = $this->bloqueoTecnico($data)) return $r;
+
+        $idArticulo = (int)$this->request->getPost('id_articulo');
+        $asunto     = trim((string)$this->request->getPost('asunto_texto'));
+
+        $articulo = $this->kbModel->find($idArticulo);
+        if (!$articulo) {
+            session()->setFlashdata('error', 'El artículo indicado no existe.');
+            return redirect()->to('/problemas-frecuentes');
+        }
+
+        $esStaff = in_array($data['rol'], ['Administrador', 'Técnico'], true);
+        if (empty($articulo['es_publico']) && !$esStaff) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+
+        $this->valoracionModel->registrar($idArticulo, $data['id_usuario'], false);
+        // La última respuesta manda: si había marcado "sí" hoy, deja de contar como N0.
+        $this->atencionModel->quitarUtilHoy($data['id_usuario'], $idArticulo);
+
+        session()->setFlashdata('success', 'Gracias por tu opinión. Completa el ticket y te ayudamos a resolverlo.');
+        $destino = '/tickets/nuevo';
+        if ($asunto !== '') {
+            $destino .= '?asunto=' . rawurlencode(mb_substr($asunto, 0, 200));
+        }
+        return redirect()->to($destino);
     }
 }

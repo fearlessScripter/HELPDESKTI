@@ -44,7 +44,7 @@ $this->setVar('topbar', ['pageTitle' => 'Nuevo Ticket']);
 
                                 <div class="mb-3">
                                     <label class="form-label fw-bold" for="asunto">Asunto breve <span class="text-danger">*</span></label>
-                                    <input type="text" class="form-control" id="asunto" name="asunto" placeholder="Ej: No me enciende el computador o no tengo internet" required maxlength="200" aria-describedby="ayudaAsunto">
+                                    <input type="text" class="form-control" id="asunto" name="asunto" value="<?= esc(old('asunto', $asuntoPrellenado ?? '')) ?>" placeholder="Ej: No me enciende el computador o no tengo internet" required maxlength="200" aria-describedby="ayudaAsunto">
                                     <div class="form-text" id="ayudaAsunto">Máximo 200 caracteres. Los detalles van en la descripción.</div>
 
                                     <!-- Sugerencias de autoservicio (N0) mientras escribe el asunto -->
