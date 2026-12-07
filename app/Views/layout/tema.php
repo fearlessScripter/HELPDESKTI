@@ -118,6 +118,8 @@
 (function () {
     var raiz = document.documentElement;
     var URL_GUARDAR = <?= json_encode(base_url('/perfil/tema')) ?>;
+    var CSRF_NAME = <?= json_encode(csrf_token()) ?>;
+    var CSRF_HASH = <?= json_encode(csrf_hash()) ?>;
 
     function aplicar(tema) {
         raiz.setAttribute('data-bs-theme', tema === 'oscuro' ? 'dark' : 'light');
@@ -142,6 +144,12 @@
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
             body: 'tema=' + encodeURIComponent(tema)
+                + '&' + encodeURIComponent(CSRF_NAME) + '=' + encodeURIComponent(CSRF_HASH)
+        }).then(function (resp) {
+            return resp.ok ? resp.json() : null;
+        }).then(function (datos) {
+            // El token se regenera en cada envío: se guarda el nuevo para el próximo cambio.
+            if (datos && datos.csrf) CSRF_HASH = datos.csrf;
         }).catch(function () { /* el tono ya se aplicó; si falla se reintenta en el próximo cambio */ });
     });
 

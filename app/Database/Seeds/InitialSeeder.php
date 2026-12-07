@@ -44,8 +44,8 @@ class InitialSeeder extends Seeder
         ];
         $db->table('areas_departamentos')->ignore(true)->insertBatch($areas);
 
-        // 5. Usuarios iniciales de prueba (password: "123456" con hash SHA-256)
-        $passwordHash = hash('sha256', '123456');
+        // 5. Usuarios iniciales de prueba (password: "123456" con password_hash)
+        $passwordHash = password_hash('123456', PASSWORD_DEFAULT);
         $now = date('Y-m-d H:i:s');
 
         $usuarios = [

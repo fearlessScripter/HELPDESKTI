@@ -212,12 +212,26 @@ class Tickets extends BaseController
 
         $idArea    = (int)$this->request->getPost('id_area_afectada');
         $asunto    = trim((string)$this->request->getPost('asunto'));
-        $impacto   = (string)$this->request->getPost('nivel_impacto');
-        $urgencia  = (string)$this->request->getPost('nivel_urgencia');
+        $impacto   = strtolower(trim((string)$this->request->getPost('nivel_impacto')));
+        $urgencia  = strtolower(trim((string)$this->request->getPost('nivel_urgencia')));
         $desc      = trim((string)$this->request->getPost('descripcion'));
 
         if (empty($idArea) || empty($asunto) || empty($impacto) || empty($urgencia) || empty($desc)) {
             session()->setFlashdata('error', 'Todos los campos marcados con * son obligatorios.');
+            return redirect()->back()->withInput();
+        }
+
+        // Validación contra los catálogos: evita que un id inventado llegue al
+        // INSERT y provoque un error de clave foránea (HTTP 500).
+        $area = $this->areaModel->where('id_area', $idArea)->where('estado', 'activo')->first();
+        if ($area === null) {
+            session()->setFlashdata('error', 'El área afectada seleccionada no es válida.');
+            return redirect()->back()->withInput();
+        }
+
+        if (!in_array($impacto, ['bajo', 'medio', 'alto'], true)
+            || !in_array($urgencia, ['baja', 'media', 'alta'], true)) {
+            session()->setFlashdata('error', 'El impacto o la urgencia seleccionados no son válidos.');
             return redirect()->back()->withInput();
         }
 
@@ -260,10 +274,16 @@ class Tickets extends BaseController
             // dos envíos del mismo formulario llegaron a la vez: el índice único de token_envio
             // solo deja guardar uno, y el otro responde con el ticket ya creado.
             $yaCreado = $this->ticketModel->buscarPorTokenEnvio($token, $data['id_usuario']);
-            if ($yaCreado === null) {
-                throw $e; // no era un envío repetido: error real
+            if ($yaCreado !== null) {
+                return $this->redirigirTicketRegistrado($data, $yaCreado['codigo_ticket'], $yaCreado['prioridad_nombre']);
             }
-            return $this->redirigirTicketRegistrado($data, $yaCreado['codigo_ticket'], $yaCreado['prioridad_nombre']);
+
+            // Error real: se registra en el log y se responde con un mensaje
+            // amable. Nunca se deja que la excepción llegue a la página de error
+            // (evita exponer trazas, SQL y credenciales de la base).
+            log_message('error', 'No se pudo crear el ticket (usuario ' . $data['id_usuario'] . '): ' . $e->getMessage());
+            session()->setFlashdata('error', 'No se pudo registrar el ticket. Revisa los datos e inténtalo nuevamente.');
+            return redirect()->back()->withInput();
         }
         $idTicket = $creado['id'];
         $codigo   = $creado['codigo'];
@@ -371,6 +391,18 @@ class Tickets extends BaseController
         $data['historial'] = $this->historialModel->getHistorialPorTicket((int)$ticket['id_ticket']);
         $data['historial'] = $this->ocultarMotivoDuplicado($data['historial']);
         $data['tecnicos']  = $this->usuarioModel->getTecnicos();
+
+        // El aviso "el técnico actual está No disponible" solo debe mostrarse
+        // cuando realmente lo está (antes aparecía siempre en tickets En Proceso).
+        $data['tecnicoActualNoDisponible'] = false;
+        if ((int)$ticket['id_estado'] === 2 && !empty($ticket['id_tecnico_asignado'])) {
+            foreach ($data['tecnicos'] as $tecnico) {
+                if ((int)$tecnico['id_usuario'] === (int)$ticket['id_tecnico_asignado']) {
+                    $data['tecnicoActualNoDisponible'] = (int)($tecnico['disponible'] ?? 1) !== 1;
+                    break;
+                }
+            }
+        }
 
         // Trazabilidad por nivel (solo Administrador) y casos con proveedor (N4)
         $data['asignaciones'] = [];
@@ -731,6 +763,17 @@ class Tickets extends BaseController
             return redirect()->back();
         }
 
+        // Un ticket no puede tener dos casos N4 abiertos a la vez: el cierre del
+        // caso actual debe registrarse antes de abrir uno nuevo.
+        $casosAbiertos = $this->proveedorModel
+            ->where('id_ticket', $idTicket)
+            ->where('estado', 'abierto')
+            ->countAllResults();
+        if ($casosAbiertos > 0) {
+            session()->setFlashdata('error', 'Ya existe un caso abierto con proveedor para este ticket. Cierra el caso actual antes de registrar otro.');
+            return redirect()->back();
+        }
+
         $now = date('Y-m-d H:i:s');
         $this->proveedorModel->insert([
             'id_ticket'   => $idTicket,
@@ -880,6 +923,17 @@ class Tickets extends BaseController
         // El técnico solo puede resolver los tickets que tiene asignados
         if ((int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
             session()->setFlashdata('error', 'Solo el técnico asignado puede resolver este ticket.');
+            return redirect()->back();
+        }
+
+        // Si el ticket está en manos de un proveedor (N4), primero debe cerrarse
+        // el caso: mientras siga abierto la solución aún no está confirmada.
+        $casoProveedorAbierto = $this->proveedorModel
+            ->where('id_ticket', $idTicket)
+            ->where('estado', 'abierto')
+            ->countAllResults();
+        if ($casoProveedorAbierto > 0) {
+            session()->setFlashdata('error', 'El ticket tiene un caso abierto con el proveedor. Cierra ese caso antes de registrar la solución.');
             return redirect()->back();
         }
 

@@ -26,8 +26,13 @@ class UsuarioModel extends Model
     ];
 
     /**
-     * Valida login del usuario por correo y contraseña (SHA-256)
-     * e incluye la información de su rol y área.
+     * Valida login del usuario por correo y contraseña.
+     *
+     * Acepta el formato nuevo (password_hash/argon2 o bcrypt) y, por
+     * compatibilidad con las bases ya existentes, el SHA-256 sin sal antiguo.
+     * Cuando un usuario entra con un hash SHA-256 se rehashea de inmediato,
+     * de modo que la migración es transparente y no requiere cambiar todas
+     * las claves a la vez.
      */
     public function validarLogin(string $correo, string $password)
     {
@@ -38,11 +43,33 @@ class UsuarioModel extends Model
                         ->where('usuarios.estado', 'activo')
                         ->first();
 
-        if ($usuario && hash('sha256', $password) === $usuario['password_hash']) {
-            return $usuario;
+        if (!$usuario) {
+            return false;
         }
 
-        return false;
+        $hash = (string)$usuario['password_hash'];
+        $ok   = false;
+
+        if (preg_match('/^[a-f0-9]{64}$/i', $hash) === 1) {
+            // Hash legado: SHA-256 sin sal.
+            $ok = hash_equals(strtolower($hash), hash('sha256', $password));
+
+            if ($ok) {
+                $this->update((int)$usuario['id_usuario'], [
+                    'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+                ]);
+            }
+        } else {
+            $ok = password_verify($password, $hash);
+
+            if ($ok && password_needs_rehash($hash, PASSWORD_DEFAULT)) {
+                $this->update((int)$usuario['id_usuario'], [
+                    'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+                ]);
+            }
+        }
+
+        return $ok ? $usuario : false;
     }
 
     /**

@@ -23,7 +23,7 @@ class TecnicosDemoSeeder extends Seeder
     {
         $db = \Config\Database::connect();
         $now = date('Y-m-d H:i:s');
-        $passwordHash = hash('sha256', self::PASSWORD);
+        $passwordHash = password_hash(self::PASSWORD, PASSWORD_DEFAULT);
 
         // correo => [nombre, nivel, capacidad (null = la del nivel), área]
         $tecnicos = [

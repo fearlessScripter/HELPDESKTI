@@ -120,6 +120,11 @@ class Usuarios extends BaseController
             return redirect()->back();
         }
 
+        if ($idArea > 0 && db_connect()->table('areas_departamentos')->where('id_area', $idArea)->countAllResults() === 0) {
+            $session->setFlashdata('error', 'El área seleccionada no es válida.');
+            return redirect()->back();
+        }
+
         if ($idRol === 2) {
             if (!in_array($nivelSoporte, [1, 2, 3], true)) {
                 $session->setFlashdata('error', 'El nivel de soporte del técnico debe ser N1, N2 o N3.');
@@ -155,7 +160,7 @@ class Usuarios extends BaseController
             'disponible'       => $disponible,
             'nombre_completo'  => $nombreCompleto,
             'correo'           => $correo,
-            'password_hash'    => hash('sha256', $password),
+            'password_hash'    => password_hash($password, PASSWORD_DEFAULT),
             'estado'           => 'activo',
             'fecha_creacion'   => $now,
         ]);
@@ -189,6 +194,11 @@ class Usuarios extends BaseController
 
         if (empty($nombreCompleto) || !filter_var($correo, FILTER_VALIDATE_EMAIL) || !in_array($idRol, [1, 2, 3], true)) {
             $session->setFlashdata('error', 'Revisa los datos: nombre, correo y rol son obligatorios y deben ser válidos.');
+            return redirect()->back();
+        }
+
+        if ($idArea > 0 && db_connect()->table('areas_departamentos')->where('id_area', $idArea)->countAllResults() === 0) {
+            $session->setFlashdata('error', 'El área seleccionada no es válida.');
             return redirect()->back();
         }
 
@@ -327,7 +337,7 @@ class Usuarios extends BaseController
             return redirect()->back();
         }
 
-        $this->usuarioModel->update($id, ['password_hash' => hash('sha256', $password)]);
+        $this->usuarioModel->update($id, ['password_hash' => password_hash($password, PASSWORD_DEFAULT)]);
 
         $session->setFlashdata('success', "Contraseña de {$usuario['nombre_completo']} restablecida correctamente.");
         return redirect()->back();

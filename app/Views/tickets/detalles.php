@@ -555,7 +555,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                         Ticket en <strong>N<?= (int)($ticket['nivel_actual'] ?? 1) ?></strong>.
                         Solo se pueden elegir técnicos de ese nivel.
                     </p>
-                    <?php if ((int)$ticket['id_estado'] === 2): ?>
+                    <?php if ((int)$ticket['id_estado'] === 2 && !empty($tecnicoActualNoDisponible)): ?>
                     <div class="alert alert-warning small py-2">
                         <i class="bi bi-exclamation-triangle me-1"></i>
                         El técnico actual está <strong>No disponible</strong>. Indica el motivo del cambio.

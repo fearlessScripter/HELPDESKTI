@@ -79,14 +79,26 @@ class AsignadorTickets
 
     /**
      * Mejor candidato del nivel, excluyendo los ids indicados.
+     *
+     * @param int $peso Peso de la prioridad del ticket que se va a asignar. Se
+     *                  suma a la carga actual para no aceptar a un técnico que
+     *                  quedaría por encima de su capacidad.
      */
-    public function elegir(int $nivel, array $excluir = []): ?array
+    public function elegir(int $nivel, array $excluir = [], int $peso = 0): ?array
     {
         $excluir = array_map('intval', $excluir);
         foreach ($this->candidatos($nivel) as $tecnico) {
-            if (!in_array((int)$tecnico['id_usuario'], $excluir, true)) {
-                return $tecnico;
+            if (in_array((int)$tecnico['id_usuario'], $excluir, true)) {
+                continue;
             }
+
+            $capacidad = max(1, (int)($tecnico['capacidad_efectiva'] ?? 1));
+            $carga     = (int)($tecnico['carga_actual'] ?? 0);
+            if ($carga + $peso > $capacidad) {
+                continue;
+            }
+
+            return $tecnico;
         }
         return null;
     }
@@ -174,6 +186,13 @@ class AsignadorTickets
                 ? (int)$tecnico['capacidad_maxima']
                 : null
         );
+
+        // Tanto la asignación manual como la automática respetan la capacidad:
+        // el peso del ticket se suma a la carga actual antes de aceptar.
+        $peso = $this->config->pesoPrioridad((int)($ticket['id_prioridad'] ?? 0));
+        if ($cargaPrevia + $peso > $capacidad) {
+            return $this->error("{$tecnico['nombre_completo']} alcanzó su capacidad máxima ({$cargaPrevia}/{$capacidad}). Elige otro técnico o amplía su capacidad.");
+        }
 
         $db->transBegin();
         try {
@@ -278,7 +297,7 @@ class AsignadorTickets
                 'mensaje' => 'La asignación automática solo aplica a tickets Pendientes sin técnico.'];
         }
 
-        $tecnico = $this->elegir($nivel, $excluir);
+        $tecnico = $this->elegir($nivel, $excluir, $this->config->pesoPrioridad((int)($ticket['id_prioridad'] ?? 0)));
 
         if ($tecnico === null) {
             // Sin técnico disponible: el ticket vuelve a la cola (Pendiente, sin dueño).
@@ -365,6 +384,7 @@ class AsignadorTickets
 
         foreach ($tickets as $ticket) {
             $n = (int)($ticket['nivel_actual'] ?? 1);
+            $peso = $this->config->pesoPrioridad((int)($ticket['id_prioridad'] ?? 0));
             $elegido = null;
             $mejor = null;
 
@@ -375,8 +395,9 @@ class AsignadorTickets
                 $ocupacion = $carga / $cap;
                 $ultima = $ultimaSimulada[$id] ?? $tec['ultima_asignacion'];
 
-                // Capacidad llena: no recibe más tickets.
-                if ($ocupacion >= 1.0) {
+                // Capacidad: el peso del ticket también cuenta. Si al sumarlo se
+                // pasa del cupo, este técnico no es candidato.
+                if ($carga + $peso > $cap) {
                     continue;
                 }
 

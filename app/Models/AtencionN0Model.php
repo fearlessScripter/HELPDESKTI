@@ -38,7 +38,7 @@ class AtencionN0Model extends Model
             return;
         }
 
-        $this->insert([
+        $this->db->table($this->table)->ignore(true)->insert([
             'id_usuario'   => $idUsuario,
             'id_articulo'  => $idArticulo,
             'asunto_texto' => $asunto !== null && $asunto !== '' ? mb_substr($asunto, 0, 200) : null,

@@ -27,6 +27,6 @@ class Perfil extends BaseController
         (new UsuarioModel())->update((int)$session->get('id_usuario'), ['tema' => $tema]);
         $session->set('tema', $tema);
 
-        return $this->response->setJSON(['ok' => true, 'tema' => $tema]);
+        return $this->response->setJSON(['ok' => true, 'tema' => $tema, 'csrf' => csrf_hash()]);
     }
 }
