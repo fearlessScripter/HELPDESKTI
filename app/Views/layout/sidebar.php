@@ -60,9 +60,10 @@ $active = $active ?? 'inicio';
     </a>
     <?php endif; ?>
 
-    <!-- Acerca de: visible para todos, se abre hacia arriba como el menú de perfil -->
+    <!-- Acerca de: visible para todos. Se posiciona de forma fija para que el
+         panel no quede recortado por el scroll del menú lateral. -->
     <div class="dropup sidebar-acerca">
-        <button type="button" class="btn-acerca" data-bs-toggle="dropdown" data-bs-offset="0,10"
+        <button type="button" class="btn-acerca" data-bs-toggle="dropdown" data-bs-display="static" data-bs-offset="0,10"
                 aria-expanded="false" title="Acerca de" aria-label="Acerca de <?= esc(APP_NOMBRE) ?>">
             <i class="bi bi-info-circle"></i>
         </button>
@@ -108,7 +109,24 @@ $active = $active ?? 'inicio';
         font-size: 1.25rem; transition: 0.2s;
     }
     .btn-acerca:hover, .btn-acerca[aria-expanded="true"] { background-color: #0d6efd; border-color: #0d6efd; color: #fff; }
-    .acerca-menu { width: 290px; padding-top: .5rem; padding-bottom: .5rem; }
+    /* El panel "Acerca de" se fija a la ventana: así escapa del recorte y del
+       scroll horizontal del menú lateral, y queda por encima del contenido. */
+    .sidebar-acerca .acerca-menu {
+        position: fixed !important;
+        left: 15px !important;
+        right: auto !important;
+        bottom: 74px !important;
+        top: auto !important;
+        margin: 0 !important;
+        transform: none !important;
+        z-index: 1035 !important;
+        width: 290px;
+        padding-top: .5rem;
+        padding-bottom: .5rem;
+        max-width: calc(100vw - 30px);
+        max-height: calc(100vh - 100px);
+        overflow-y: auto;
+    }
     /* Las reglas ".sidebar a" del menú no deben aplicar a los enlaces dentro de este panel */
     .sidebar .acerca-menu a {
         display: inline; padding: 0; margin: 0; border-radius: 0; background: none;
