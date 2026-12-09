@@ -39,7 +39,7 @@ $this->setVar('topbar', ['pageTitle' => 'Problema Frecuente']);
                                     <div class="alert <?= $fueUtil ? 'alert-success' : 'alert-warning' ?> py-2 small mb-3">
                                         <i class="bi <?= $fueUtil ? 'bi-check2-circle' : 'bi-info-circle' ?> me-1"></i>
                                         Ya respondiste: <strong><?= $fueUtil ? 'Sí me sirvió' : 'No me sirvió' ?></strong>.
-                                        Si cambias de opinión, usa el otro botón: siempre se guarda la última respuesta.
+                                        Gracias por compartir tu opinión!
                                     </div>
                                 <?php endif; ?>
 

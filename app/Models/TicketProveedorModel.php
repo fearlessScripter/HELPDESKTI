@@ -16,6 +16,7 @@ class TicketProveedorModel extends Model
     protected $useAutoIncrement = true;
     protected $allowedFields    = [
         'id_ticket',
+        'id_espera',
         'proveedor',
         'numero_caso',
         'motivo',

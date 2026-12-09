@@ -36,11 +36,50 @@ class InitialSeeder extends Seeder
         ];
         $db->table('prioridades')->ignore(true)->insertBatch($prioridades);
 
+        // 3.b Política general de SLA (respuesta = 25 % de la resolución).
+        //     En una instalación nueva la migración crea la política general,
+        //     pero las prioridades aún no existen; por eso las reglas se crean aquí.
+        $politicaGeneral = $db->table('sla_politicas')
+            ->where('id_area', null)
+            ->orderBy('id_politica', 'ASC')
+            ->get()->getRowArray();
+
+        if ($politicaGeneral === null) {
+            $db->table('sla_politicas')->insert([
+                'nombre'           => 'Acuerdo general',
+                'id_area'          => null,
+                'vigente_desde'    => '2000-01-01',
+                'vigente_hasta'    => null,
+                'activo'           => 1,
+                'pausar_en_espera' => 0,
+                'fecha_creacion'   => date('Y-m-d H:i:s'),
+            ]);
+            $idPoliticaGeneral = (int)$db->insertID();
+        } else {
+            $idPoliticaGeneral = (int)$politicaGeneral['id_politica'];
+        }
+
+        foreach ($prioridades as $prioridad) {
+            $existeRegla = $db->table('sla_politica_reglas')
+                ->where('id_politica', $idPoliticaGeneral)
+                ->where('id_prioridad', (int)$prioridad['id_prioridad'])
+                ->countAllResults();
+            if ($existeRegla > 0) {
+                continue;
+            }
+            $db->table('sla_politica_reglas')->insert([
+                'id_politica'        => $idPoliticaGeneral,
+                'id_prioridad'       => (int)$prioridad['id_prioridad'],
+                'minutos_respuesta'  => (int)round((int)$prioridad['tiempo_sla_minutos'] * 0.25),
+                'minutos_resolucion' => (int)$prioridad['tiempo_sla_minutos'],
+            ]);
+        }
+
         // 4. Catálogo: areas_departamentos
         $areas = [
-            ['id_area' => 1, 'nombre' => 'Soporte TI (Equipos y Hardware)', 'estado' => 'activo'],
-            ['id_area' => 2, 'nombre' => 'Redes y Conectividad (Internet/WiFi)', 'estado' => 'activo'],
-            ['id_area' => 3, 'nombre' => 'Sistemas ERP (Cuentas y Software)', 'estado' => 'activo'],
+            ['id_area' => 1, 'nombre' => 'Soporte TI (Equipos y Hardware)', 'estado' => 'activo', 'puntuacion' => 1],
+            ['id_area' => 2, 'nombre' => 'Redes y Conectividad (Internet/WiFi)', 'estado' => 'activo', 'puntuacion' => 2],
+            ['id_area' => 3, 'nombre' => 'Sistemas ERP (Cuentas y Software)', 'estado' => 'activo', 'puntuacion' => 3],
         ];
         $db->table('areas_departamentos')->ignore(true)->insertBatch($areas);
 
@@ -93,6 +132,8 @@ class InitialSeeder extends Seeder
                 'nivel_impacto'         => 'medio',
                 'nivel_urgencia'        => 'alta',
                 'id_prioridad'          => 3, // Alta
+                'id_sla_politica'       => $idPoliticaGeneral,
+                'fecha_limite_respuesta' => date('Y-m-d H:i:s', strtotime('-150 minutes')),
                 'id_estado'             => 1, // Pendiente
                 'asunto'                => 'Sin conexión a internet en oficina 204',
                 'descripcion'           => 'Desde esta mañana ningún equipo del departamento de contabilidad tiene acceso a internet por cable ni WiFi.',
@@ -112,6 +153,8 @@ class InitialSeeder extends Seeder
                 'nivel_impacto'         => 'bajo',
                 'nivel_urgencia'        => 'media',
                 'id_prioridad'          => 2, // Media
+                'id_sla_politica'       => $idPoliticaGeneral,
+                'fecha_limite_respuesta' => date('Y-m-d H:i:s', strtotime('-1 hour')),
                 'id_estado'             => 2, // En Proceso
                 'asunto'                => 'Monitor parpadea y no enciende correctamente',
                 'descripcion'           => 'El monitor secundario se apaga cada 5 minutos y muestra líneas horizontales.',
@@ -131,6 +174,8 @@ class InitialSeeder extends Seeder
                 'nivel_impacto'         => 'medio',
                 'nivel_urgencia'        => 'baja',
                 'id_prioridad'          => 1, // Baja
+                'id_sla_politica'       => $idPoliticaGeneral,
+                'fecha_limite_respuesta' => date('Y-m-d H:i:s', strtotime('-4 hours')),
                 'id_estado'             => 3, // Resuelto (esperando validación del solicitante)
                 'asunto'                => 'Restablecer contraseña ERP módulo compras',
                 'descripcion'           => 'Olvidé mi clave de acceso al ERP tras regresar de vacaciones.',
@@ -143,6 +188,33 @@ class InitialSeeder extends Seeder
             ],
         ];
         $db->table('tickets')->ignore(true)->insertBatch($tickets);
+
+        // 6.b Ciclo de vida de los tickets de ejemplo (segmentos por estado).
+        //      Solo se insertan si el ticket aún no tiene historial, para que el
+        //      seeder pueda ejecutarse más de una vez sin duplicar.
+        $segmentosEjemplo = [
+            ['id_ticket' => 1, 'id_estado' => 1, 'fecha_inicio' => date('Y-m-d H:i:s', strtotime('-3 hours')), 'fecha_fin' => null],
+            ['id_ticket' => 2, 'id_estado' => 1, 'fecha_inicio' => date('Y-m-d H:i:s', strtotime('-2 hours')), 'fecha_fin' => date('Y-m-d H:i:s', strtotime('-1 hour'))],
+            ['id_ticket' => 2, 'id_estado' => 2, 'fecha_inicio' => date('Y-m-d H:i:s', strtotime('-1 hour')), 'fecha_fin' => null],
+            ['id_ticket' => 3, 'id_estado' => 1, 'fecha_inicio' => date('Y-m-d H:i:s', strtotime('-10 hours')), 'fecha_fin' => date('Y-m-d H:i:s', strtotime('-9 hours'))],
+            ['id_ticket' => 3, 'id_estado' => 2, 'fecha_inicio' => date('Y-m-d H:i:s', strtotime('-9 hours')), 'fecha_fin' => date('Y-m-d H:i:s', strtotime('-1 hour'))],
+            ['id_ticket' => 3, 'id_estado' => 3, 'fecha_inicio' => date('Y-m-d H:i:s', strtotime('-1 hour')), 'fecha_fin' => null],
+        ];
+        $ticketsConHistorial = [];
+        foreach ($segmentosEjemplo as $segmento) {
+            $idTicketSegmento = (int)$segmento['id_ticket'];
+            if (!array_key_exists($idTicketSegmento, $ticketsConHistorial)) {
+                $ticketsConHistorial[$idTicketSegmento] = $db->table('ticket_estado_historial')
+                    ->where('id_ticket', $idTicketSegmento)
+                    ->countAllResults() > 0;
+            }
+            if ($ticketsConHistorial[$idTicketSegmento]) {
+                continue;
+            }
+            $segmento['id_usuario_accion'] = null;
+            $segmento['motivo']            = 'Datos de ejemplo';
+            $db->table('ticket_estado_historial')->insert($segmento);
+        }
 
         // 7. Historial de los tickets
         $historial = [

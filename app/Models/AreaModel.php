@@ -10,7 +10,7 @@ class AreaModel extends Model
     protected $primaryKey       = 'id_area';
     protected $returnType       = 'array';
     protected $useAutoIncrement = true;
-    protected $allowedFields    = ['nombre', 'estado'];
+    protected $allowedFields    = ['nombre', 'estado', 'puntuacion'];
 
     public function getActivas()
     {

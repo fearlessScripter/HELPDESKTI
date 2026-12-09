@@ -1,0 +1,548 @@
+<?= $this->extend('layout/principal') ?>
+<?php
+$this->setVar('menuActivo', 'configuracion');
+$this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
+?>
+
+<?= $this->section('titulo') ?>Configuración - HelpDesk TI<?= $this->endSection() ?>
+
+<?= $this->section('estilos') ?>
+<style>
+    .regla-minuto { min-width: 105px; }
+    .tabla-politicas td, .tabla-politicas th { vertical-align: middle; }
+    .motivo-resumen { overflow-wrap: anywhere; }
+    /* Mismo dorado del rol Administrador para el peso máximo de un área */
+    .badge-peso-alto { background-color: #A77D32; color: #fff; }
+    /* Reglas por prioridad: etiqueta y plazos en columnas alineadas */
+    .reglas-politica { display: grid; grid-template-columns: 5rem auto; gap: .15rem 1rem; width: max-content; margin-inline: auto; }
+    .reglas-politica .regla-valor { text-align: right; }
+</style>
+<?= $this->endSection() ?>
+
+<?= $this->section('contenido') ?>
+
+<div class="content">
+    <div class="mb-3">
+        <ul class="nav nav-tabs" id="tabsConfiguracion" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active fw-semibold" id="tab-parametros-btn" data-bs-toggle="tab" data-bs-target="#tab-parametros" type="button" role="tab">
+                    <i class="bi bi-sliders me-1"></i> Parámetros
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link fw-semibold" id="tab-sla-btn" data-bs-toggle="tab" data-bs-target="#tab-sla" type="button" role="tab">
+                    <i class="bi bi-file-earmark-text me-1"></i> Políticas de SLA
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link fw-semibold" id="tab-areas-btn" data-bs-toggle="tab" data-bs-target="#tab-areas" type="button" role="tab">
+                    <i class="bi bi-diagram-3 me-1"></i> Áreas
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link fw-semibold" id="tab-motivos-btn" data-bs-toggle="tab" data-bs-target="#tab-motivos" type="button" role="tab">
+                    <i class="bi bi-hourglass-split me-1"></i> Motivos de espera
+                </button>
+            </li>
+        </ul>
+    </div>
+
+    <div class="tab-content" id="tabsConfiguracionContenido">
+
+        <!-- ── Parámetros de reportes y avisos ───────────────────────────── -->
+        <div class="tab-pane fade show active" id="tab-parametros" role="tabpanel">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body">
+                    <h5 class="fw-bold mb-1">Metas y avisos</h5>
+                    <p class="text-muted small mb-4">
+                        Estos valores se usan en los reportes y en las alertas automáticas. Los pesos de carga,
+                        la capacidad por nivel y el porcentaje de OLA se mantienen en la configuración técnica
+                        del sistema para no romper la asignación de tickets.
+                    </p>
+                    <form action="<?= base_url('/configuracion/actualizar') ?>" method="post">
+                        <?= csrf_field() ?>
+                        <div class="row g-4">
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold" for="meta_sla">Meta de cumplimiento SLA (%)</label>
+                                <input type="number" class="form-control" id="meta_sla" name="meta_sla" min="1" max="100" value="<?= (int)$metaSla ?>" required>
+                                <div class="form-text">Sobre el plazo de resolución de los tickets evaluados.</div>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold" for="meta_ola">Meta de cumplimiento OLA (%)</label>
+                                <input type="number" class="form-control" id="meta_ola" name="meta_ola" min="1" max="100" value="<?= (int)$metaOla ?>" required>
+                                <div class="form-text">Sobre la asignación dentro del plazo interno.</div>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold" for="aviso_sla">Aviso "SLA por vencer" (%)</label>
+                                <input type="number" class="form-control" id="aviso_sla" name="aviso_sla" min="1" max="99" value="<?= (int)$avisoSla ?>" required>
+                                <div class="form-text">Porcentaje del plazo consumido antes de avisar.</div>
+                            </div>
+                        </div>
+                        <div class="mt-4">
+                            <button type="submit" class="btn btn-primary fw-bold"><i class="bi bi-save me-1"></i> Guardar parámetros</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Políticas de SLA ──────────────────────────────────────────── -->
+        <div class="tab-pane fade" id="tab-sla" role="tabpanel">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                        <div>
+                            <h5 class="fw-bold mb-1">Acuerdos de nivel de servicio</h5>
+                            <p class="text-muted small mb-0">
+                                Cada política define plazos de respuesta y resolución por prioridad, con fecha de vigencia y
+                                alcance por área. Si hay más de una política vigente para el mismo alcance, se usa la de
+                                vigencia más reciente. Los tickets ya creados conservan su snapshot.
+                            </p>
+                        </div>
+                        <button type="button" class="btn btn-primary fw-bold" data-bs-toggle="modal" data-bs-target="#modalNuevaPolitica">
+                            <i class="bi bi-plus-circle me-1"></i> Nueva política
+                        </button>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle tabla-politicas mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Política</th>
+                                    <th>Alcance</th>
+                                    <th class="text-center">Vigencia</th>
+                                    <th class="text-center">Estado</th>
+                                    <th class="text-center">Pausa en espera</th>
+                                    <th class="text-center">Reglas (respuesta / resolución)</th>
+                                    <th class="text-end">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php if (!empty($politicas)): ?>
+                                    <?php foreach ($politicas as $politica): ?>
+                                    <?php
+                                        $idP = (int)$politica['id_politica'];
+                                        $nombreAlcance = $politica['id_area'] === null
+                                            ? 'General (todas las áreas)'
+                                            : ($politica['area_nombre'] ?? 'Área eliminada');
+                                    ?>
+                                    <tr>
+                                        <td class="fw-semibold"><?= esc($politica['nombre']) ?></td>
+                                        <td><?= esc($nombreAlcance) ?></td>
+                                        <td class="text-center small text-nowrap">
+                                            <?= esc(fecha_corta($politica['vigente_desde'])) ?>
+                                            <?= !empty($politica['vigente_hasta']) ? ' al ' . esc(fecha_corta($politica['vigente_hasta'])) : ' (sin fin)' ?>
+                                        </td>
+                                        <td class="text-center">
+                                            <?php if ((int)$politica['activo'] !== 1): ?>
+                                                <span class="badge bg-secondary">Desactivada</span>
+                                            <?php elseif ($politica['vigente']): ?>
+                                                <span class="badge bg-success">Vigente</span>
+                                            <?php else: ?>
+                                                <span class="badge bg-warning text-dark">Fuera de vigencia</span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td class="text-center">
+                                            <?= (int)$politica['pausar_en_espera'] === 1
+                                                ? '<span class="badge bg-info text-dark">Sí</span>'
+                                                : '<span class="badge bg-dark">No</span>' ?>
+                                        </td>
+                                        <td class="small">
+                                            <?php if (!empty($politica['reglas'])): ?>
+                                                <div class="reglas-politica">
+                                                <?php foreach ($prioridades as $prioridad): ?>
+                                                    <?php $regla = $politica['reglas'][(int)$prioridad['id_prioridad']] ?? null; ?>
+                                                    <?php if ($regla === null) continue; ?>
+                                                    <span><?= esc($prioridad['nombre']) ?></span>
+                                                    <span class="regla-valor text-nowrap">
+                                                        <?= formato_minutos((int)$regla['minutos_respuesta']) ?>
+                                                        /
+                                                        <strong><?= formato_minutos((int)$regla['minutos_resolucion']) ?></strong>
+                                                    </span>
+                                                <?php endforeach; ?>
+                                                </div>
+                                            <?php else: ?>
+                                                <span class="text-muted">Sin reglas (se usa el catálogo heredado)</span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td class="text-end text-nowrap">
+                                            <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalEditarPolitica<?= $idP ?>">
+                                                <i class="bi bi-pencil"></i>
+                                            </button>
+                                            <form action="<?= base_url('/configuracion/sla/estado') ?>" method="post" class="d-inline">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="id_politica" value="<?= $idP ?>">
+                                                <input type="hidden" name="activo" value="<?= (int)$politica['activo'] === 1 ? 0 : 1 ?>">
+                                                <button type="submit" class="btn btn-sm <?= (int)$politica['activo'] === 1 ? 'btn-outline-secondary' : 'btn-outline-success' ?>"
+                                                        title="<?= (int)$politica['activo'] === 1 ? 'Desactivar' : 'Activar' ?>">
+                                                    <i class="bi <?= (int)$politica['activo'] === 1 ? 'bi-pause-circle' : 'bi-play-circle' ?>"></i>
+                                                </button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                <?php else: ?>
+                                    <tr><td colspan="7" class="text-center text-muted py-4">No hay políticas de SLA configuradas.</td></tr>
+                                <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="small text-muted mt-3">
+                        <i class="bi bi-info-circle me-1"></i>
+                        Las políticas no se eliminan: se desactivan. Así los tickets históricos y los reportes conservan su referencia.
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Áreas y su puntuación ─────────────────────────────────────── -->
+        <div class="tab-pane fade" id="tab-areas" role="tabpanel">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                        <div>
+                            <h5 class="fw-bold mb-1">Áreas y puntuación</h5>
+                            <p class="text-muted small mb-0">
+                                La puntuación de cada área (1 a 3) se suma al impacto y a la urgencia para calcular
+                                la prioridad del ticket. Las áreas no se eliminan: se desactivan para conservar la
+                                trazabilidad de los tickets y de las políticas de SLA.
+                            </p>
+                        </div>
+                        <button type="button" class="btn btn-primary fw-bold" data-bs-toggle="modal" data-bs-target="#modalNuevaArea">
+                            <i class="bi bi-plus-circle me-1"></i> Nueva área
+                        </button>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Área / Departamento</th>
+                                    <th class="text-center">Puntuación</th>
+                                    <th class="text-center">Estado</th>
+                                    <th class="text-end">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php if (!empty($areas)): ?>
+                                    <?php foreach ($areas as $area): ?>
+                                    <?php
+                                        $idA = (int)$area['id_area'];
+                                        $pts = max(1, min(3, (int)($area['puntuacion'] ?? 1)));
+                                        $clasePts = [1 => 'bg-secondary', 2 => 'bg-primary', 3 => 'badge-peso-alto'][$pts];
+                                    ?>
+                                    <tr>
+                                        <td class="fw-semibold"><?= esc($area['nombre']) ?></td>
+                                        <td class="text-center">
+                                            <span class="badge <?= $clasePts ?>"><?= $pts ?> / 3</span>
+                                            <div class="small text-muted"><?= $pts === 1 ? 'Menor peso' : ($pts === 2 ? 'Peso medio' : 'Mayor peso') ?></div>
+                                        </td>
+                                        <td class="text-center">
+                                            <?= $area['estado'] === 'activo'
+                                                ? '<span class="badge bg-success">Activa</span>'
+                                                : '<span class="badge bg-secondary">Inactiva</span>' ?>
+                                        </td>
+                                        <td class="text-end text-nowrap">
+                                            <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalEditarArea<?= $idA ?>">
+                                                <i class="bi bi-pencil"></i>
+                                            </button>
+                                            <form action="<?= base_url('/configuracion/areas/estado') ?>" method="post" class="d-inline">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="id_area" value="<?= $idA ?>">
+                                                <input type="hidden" name="activo" value="<?= $area['estado'] === 'activo' ? 0 : 1 ?>">
+                                                <button type="submit" class="btn btn-sm <?= $area['estado'] === 'activo' ? 'btn-outline-secondary' : 'btn-outline-success' ?>"
+                                                        title="<?= $area['estado'] === 'activo' ? 'Desactivar' : 'Activar' ?>">
+                                                    <i class="bi <?= $area['estado'] === 'activo' ? 'bi-pause-circle' : 'bi-play-circle' ?>"></i>
+                                                </button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                <?php else: ?>
+                                    <tr><td colspan="4" class="text-center text-muted py-4">No hay áreas configuradas.</td></tr>
+                                <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="small text-muted mt-3">
+                        <i class="bi bi-info-circle me-1"></i>
+                        Un ticket de un área con puntuación 3 suma 3 puntos; con puntuación 1 suma 1. El SLA final
+                        sigue saliendo de la política vigente para la prioridad resultante.
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Motivos de espera ────────────────────────────────────────── -->
+        <div class="tab-pane fade" id="tab-motivos" role="tabpanel">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                        <div>
+                            <h5 class="fw-bold mb-1">Motivos de espera</h5>
+                            <p class="text-muted small mb-0">
+                                Clasifican el tiempo en que el ticket queda detenido. El motivo de proveedor es del sistema
+                                y no se puede desactivar porque lo usa el flujo de casos N4.
+                            </p>
+                        </div>
+                        <button type="button" class="btn btn-primary fw-bold" data-bs-toggle="modal" data-bs-target="#modalNuevoMotivo">
+                            <i class="bi bi-plus-circle me-1"></i> Nuevo motivo
+                        </button>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Motivo</th>
+                                    <th class="text-center">Tipo</th>
+                                    <th class="text-center">Orden</th>
+                                    <th class="text-center">Estado</th>
+                                    <th class="text-end">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($motivos as $motivo): ?>
+                                <?php $idM = (int)$motivo['id_motivo']; $esSistema = (int)$motivo['es_sistema'] === 1; ?>
+                                <tr>
+                                    <td class="fw-semibold"><?= esc($motivo['nombre']) ?></td>
+                                    <td class="text-center">
+                                        <?= $esSistema ? '<span class="badge bg-dark">Sistema</span>' : '<span class="badge bg-secondary">Manual</span>' ?>
+                                    </td>
+                                    <td class="text-center"><?= (int)$motivo['orden'] ?></td>
+                                    <td class="text-center">
+                                        <?= (int)$motivo['activo'] === 1
+                                            ? '<span class="badge bg-success">Activo</span>'
+                                            : '<span class="badge bg-secondary">Inactivo</span>' ?>
+                                    </td>
+                                    <td class="text-end text-nowrap">
+                                        <?php if (!$esSistema): ?>
+                                            <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalEditarMotivo<?= $idM ?>">
+                                                <i class="bi bi-pencil"></i>
+                                            </button>
+                                            <form action="<?= base_url('/configuracion/motivos/estado') ?>" method="post" class="d-inline">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="id_motivo" value="<?= $idM ?>">
+                                                <input type="hidden" name="activo" value="<?= (int)$motivo['activo'] === 1 ? 0 : 1 ?>">
+                                                <button type="submit" class="btn btn-sm <?= (int)$motivo['activo'] === 1 ? 'btn-outline-secondary' : 'btn-outline-success' ?>"
+                                                        title="<?= (int)$motivo['activo'] === 1 ? 'Desactivar' : 'Activar' ?>">
+                                                    <i class="bi <?= (int)$motivo['activo'] === 1 ? 'bi-pause-circle' : 'bi-play-circle' ?>"></i>
+                                                </button>
+                                            </form>
+                                        <?php else: ?>
+                                            <span class="text-muted small">Fijo del flujo N4</span>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<?= $this->endSection() ?>
+
+<?= $this->section('modales') ?>
+
+<!-- Modal Nueva política -->
+<div class="modal fade" id="modalNuevaPolitica" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <form action="<?= base_url('/configuracion/sla/guardar') ?>" method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_politica" value="0">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Nueva política de SLA</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <?= view('configuracion/_form_politica', [
+                        'politica'    => null,
+                        'areas'       => $areas,
+                        'prioridades' => $prioridades,
+                        'idPrefijo'   => 'nueva',
+                    ]) ?>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary fw-bold">Guardar política</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modales Editar política -->
+<?php foreach ($politicas as $politica): ?>
+<?php $idP = (int)$politica['id_politica']; ?>
+<div class="modal fade" id="modalEditarPolitica<?= $idP ?>" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <form action="<?= base_url('/configuracion/sla/guardar') ?>" method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_politica" value="<?= $idP ?>">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Editar política</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <?= view('configuracion/_form_politica', [
+                        'politica'    => $politica,
+                        'areas'       => $areas,
+                        'prioridades' => $prioridades,
+                        'idPrefijo'   => 'editar' . $idP,
+                    ]) ?>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary fw-bold">Guardar cambios</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endforeach; ?>
+
+<!-- Modal Nueva área -->
+<div class="modal fade" id="modalNuevaArea" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="<?= base_url('/configuracion/areas/guardar') ?>" method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_area" value="0">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Nueva área / departamento</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <?= view('configuracion/_form_area', [
+                        'area'      => null,
+                        'idPrefijo' => 'nuevaArea',
+                    ]) ?>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary fw-bold">Guardar área</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modales Editar área -->
+<?php foreach ($areas as $area): ?>
+<?php $idA = (int)$area['id_area']; ?>
+<div class="modal fade" id="modalEditarArea<?= $idA ?>" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="<?= base_url('/configuracion/areas/guardar') ?>" method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_area" value="<?= $idA ?>">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Editar área</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <?= view('configuracion/_form_area', [
+                        'area'      => $area,
+                        'idPrefijo' => 'editarArea' . $idA,
+                    ]) ?>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary fw-bold">Guardar cambios</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endforeach; ?>
+
+<!-- Modal Nuevo motivo -->
+<div class="modal fade" id="modalNuevoMotivo" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="<?= base_url('/configuracion/motivos/guardar') ?>" method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_motivo" value="0">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Nuevo motivo de espera</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Nombre <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" name="nombre" maxlength="100" required placeholder="Ej: Espera de repuesto en bodega">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Orden</label>
+                        <input type="number" class="form-control" name="orden" min="0" max="999" value="10">
+                    </div>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" name="activo" value="1" id="nuevoMotivoActivo" checked>
+                        <label class="form-check-label" for="nuevoMotivoActivo">Activo</label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary fw-bold">Guardar motivo</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modales Editar motivo -->
+<?php foreach ($motivos as $motivo): ?>
+<?php if ((int)$motivo['es_sistema'] === 1) continue; $idM = (int)$motivo['id_motivo']; ?>
+<div class="modal fade" id="modalEditarMotivo<?= $idM ?>" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="<?= base_url('/configuracion/motivos/guardar') ?>" method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_motivo" value="<?= $idM ?>">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Editar motivo</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Nombre <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" name="nombre" maxlength="100" value="<?= esc($motivo['nombre']) ?>" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Orden</label>
+                        <input type="number" class="form-control" name="orden" min="0" max="999" value="<?= (int)$motivo['orden'] ?>">
+                    </div>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" name="activo" value="1" id="motivoActivo<?= $idM ?>" <?= (int)$motivo['activo'] === 1 ? 'checked' : '' ?>>
+                        <label class="form-check-label" for="motivoActivo<?= $idM ?>">Activo</label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary fw-bold">Guardar cambios</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endforeach; ?>
+
+<?= $this->endSection() ?>
+
+<?= $this->section('scripts') ?>
+<script>
+// Si la URL trae un ancla (#tab-sla o #tab-motivos), abrir esa pestaña.
+(function () {
+    var hash = window.location.hash;
+    if (!hash) return;
+    var trigger = document.querySelector('[data-bs-target="' + hash + '"]');
+    if (trigger) new bootstrap.Tab(trigger).show();
+})();
+</script>
+<?= $this->endSection() ?>

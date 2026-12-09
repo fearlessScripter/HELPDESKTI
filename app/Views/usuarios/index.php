@@ -10,6 +10,12 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
 <style>
     /* overflow visible para que el menú de Acciones no quede recortado en las últimas filas */
     .ticket-table { overflow: visible; }
+
+    /* Colores de los roles del sistema (siempre con letras blancas) */
+    .badge-rol { color: #fff !important; font-weight: 600; }
+    .badge-rol-solicitante   { background-color: #718096; }
+    .badge-rol-tecnico       { background-color: #527A9E; }
+    .badge-rol-administrador { background-color: #A77D32; }
 </style>
 <?= $this->endSection() ?>
 
@@ -111,11 +117,11 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                             <td class="text-muted"><?= esc($u['correo']) ?></td>
                             <td>
                                 <?php if ($u['id_rol'] == 1): ?>
-                                    <span class="badge bg-warning text-dark">Administrador</span>
+                                    <span class="badge badge-rol badge-rol-administrador">Administrador</span>
                                 <?php elseif ($u['id_rol'] == 2): ?>
-                                    <span class="badge bg-info text-white">Técnico</span>
+                                    <span class="badge badge-rol badge-rol-tecnico">Técnico</span>
                                 <?php else: ?>
-                                    <span class="badge bg-secondary">Solicitante</span>
+                                    <span class="badge badge-rol badge-rol-solicitante">Solicitante</span>
                                 <?php endif; ?>
                             </td>
                             <td class="text-center">

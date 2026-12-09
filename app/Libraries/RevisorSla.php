@@ -2,6 +2,7 @@
 
 namespace App\Libraries;
 
+use App\Models\ConfiguracionModel;
 use Config\Notificaciones;
 
 /**
@@ -50,7 +51,11 @@ class RevisorSla
     {
         $db        = \Config\Database::connect();
         $ahora     = date('Y-m-d H:i:s');
-        $porciento = max(1, min(99, $this->config->slaPorcentajeAviso));
+        // El umbral de aviso es administrable (Configuración → Parámetros);
+        // si no existe la tabla o el valor, se usa el de Config\Notificaciones.
+        $configuracion = new ConfiguracionModel();
+        $porciento = $configuracion->entero('sla.aviso_porcentaje', (int)$this->config->slaPorcentajeAviso);
+        $porciento = max(1, min(99, $porciento));
         $enviadas  = ['por_vencer' => 0, 'vencido' => 0];
 
         // Tickets abiertos sin solución que ya consumieron el % de aviso y aún no tienen alerta de vencido

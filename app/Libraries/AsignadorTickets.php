@@ -30,6 +30,7 @@ class AsignadorTickets
     private HistorialTicketModel $historialModel;
     private Enrutamiento $config;
     private Notificador $notificador;
+    private CicloVida $cicloVida;
 
     public function __construct(
         ?TicketModel $ticketModel = null,
@@ -41,6 +42,7 @@ class AsignadorTickets
         $this->historialModel = new HistorialTicketModel();
         $this->config       = config(Enrutamiento::class);
         $this->notificador  = $notificador ?? new Notificador();
+        $this->cicloVida    = new CicloVida();
     }
 
     /**
@@ -227,6 +229,18 @@ class AsignadorTickets
 
             $db->table('tickets')->where('id_ticket', $idTicket)->update($datos);
 
+            // Ciclo de vida: si venía de Pendiente, cierra ese segmento y abre
+            // "En Proceso". Reasignar o escalar no cambia el estado principal.
+            if ((int)$ticket['id_estado'] === 1) {
+                $this->cicloVida->cambiarEstado(
+                    $idTicket,
+                    2,
+                    $idUsuarioAccion,
+                    $motivo !== null && $motivo !== '' ? $motivo : 'Asignación de técnico',
+                    $now
+                );
+            }
+
             if (!$db->transStatus()) {
                 throw new \RuntimeException('No se pudo guardar la asignación.');
             }
@@ -313,6 +327,16 @@ class AsignadorTickets
                     'id_tecnico_asignado' => null,
                     'id_estado'           => 1, // Pendiente
                 ]);
+
+                // Si venía de un nivel superior, vuelve a la cola sin técnico.
+                $this->cicloVida->cambiarEstado(
+                    $idTicket,
+                    1,
+                    $idUsuarioAccion,
+                    "Sin técnico disponible en N{$nivel}; vuelve a la cola",
+                    $now
+                );
+
                 if (!$db->transStatus()) {
                     throw new \RuntimeException('No se pudo liberar el ticket.');
                 }

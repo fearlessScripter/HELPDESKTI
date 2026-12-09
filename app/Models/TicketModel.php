@@ -22,6 +22,7 @@ class TicketModel extends Model
         'nivel_impacto',
         'nivel_urgencia',
         'id_prioridad',
+        'id_sla_politica',
         'id_estado',
         'nivel_actual',
         'nivel_resolucion',
@@ -33,6 +34,7 @@ class TicketModel extends Model
         'fecha_resolucion',
         'fecha_cierre',
         'fecha_vencimiento_sla',
+        'fecha_limite_respuesta',
     ];
 
     /**
@@ -43,16 +45,19 @@ class TicketModel extends Model
     {
         $valoresImpacto = ['bajo' => 1, 'medio' => 2, 'alto' => 3];
         $valoresUrgencia = ['baja' => 1, 'media' => 2, 'alta' => 3];
-        
-        $pesosArea = [
-            1 => 1, // Soporte TI
-            2 => 2, // Redes
-            3 => 3, // ERP
-        ];
 
         $vImpacto = $valoresImpacto[strtolower($impacto)] ?? 1;
         $vUrgencia = $valoresUrgencia[strtolower($urgencia)] ?? 1;
-        $vArea    = $pesosArea[$idArea] ?? 1;
+
+        // El peso del área (1-3) se administra en Configuración > Áreas.
+        // Antes estaba fijo en el código y un área nueva siempre valía 1.
+        $vArea = 1;
+        if ($idArea > 0) {
+            $area = (new AreaModel())->select('puntuacion')->find($idArea);
+            if ($area !== null) {
+                $vArea = max(1, min(3, (int)($area['puntuacion'] ?? 1)));
+            }
+        }
 
         $puntaje = $vImpacto + $vUrgencia + $vArea; // Rango 3 - 9
 

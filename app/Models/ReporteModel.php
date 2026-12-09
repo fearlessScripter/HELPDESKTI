@@ -498,4 +498,260 @@ class ReporteModel
 
         return $brechas;
     }
+
+    /**
+     * Tiempo que los tickets pasan en cada estado (ciclo de vida).
+     *
+     * Suma los segmentos abiertos y cerrados de `ticket_estado_historial`.
+     * Los segmentos abiertos cuentan hasta la hora actual.
+     *
+     * @return list<array{id_estado:int, nombre:string, tickets:int, segmentos:int, promedio:?int, total:int}>
+     */
+    public function tiempoPorEstado(array $f): array
+    {
+        $ahora = $this->db->escape($this->ahora);
+
+        $b = $this->db->table('ticket_estado_historial h')
+            ->select("
+                h.id_estado,
+                COUNT(DISTINCT h.id_ticket) AS tickets,
+                COUNT(*) AS segmentos,
+                AVG(TIMESTAMPDIFF(MINUTE, h.fecha_inicio, COALESCE(h.fecha_fin, {$ahora}))) AS promedio,
+                SUM(TIMESTAMPDIFF(MINUTE, h.fecha_inicio, COALESCE(h.fecha_fin, {$ahora}))) AS total
+            ", false)
+            ->join('tickets t', 't.id_ticket = h.id_ticket')
+            ->groupBy('h.id_estado');
+
+        $datos = [];
+        foreach ($this->aplicarFiltros($b, $f)->get()->getResultArray() as $fila) {
+            $datos[(int)$fila['id_estado']] = $fila;
+        }
+
+        $estados = $this->db->table('estados_ticket')->orderBy('id_estado', 'ASC')->get()->getResultArray();
+        $filas   = [];
+        foreach ($estados as $estado) {
+            $id = (int)$estado['id_estado'];
+            $d  = $datos[$id] ?? null;
+            $filas[] = [
+                'id_estado' => $id,
+                'nombre'    => $estado['nombre'],
+                'tickets'   => (int)($d['tickets'] ?? 0),
+                'segmentos' => (int)($d['segmentos'] ?? 0),
+                'promedio'  => isset($d['promedio']) && $d['promedio'] !== null ? (int)round((float)$d['promedio']) : null,
+                'total'     => isset($d['total']) && $d['total'] !== null ? (int)round((float)$d['total']) : 0,
+            ];
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Tiempo de espera acumulado por motivo.
+     *
+     * Las esperas abiertas cuentan hasta la hora actual. El motivo de sistema
+     * (proveedor) se incluye para que el reporte cuadre con el ciclo de vida.
+     *
+     * @return list<array{motivo:string, sistema:bool, tickets:int, esperas:int, promedio:?int, total:int}>
+     */
+    public function esperasPorMotivo(array $f): array
+    {
+        $ahora = $this->db->escape($this->ahora);
+
+        $b = $this->db->table('ticket_esperas e')
+            ->select("
+                m.nombre AS motivo,
+                m.es_sistema,
+                COUNT(DISTINCT e.id_ticket) AS tickets,
+                COUNT(*) AS esperas,
+                AVG(COALESCE(e.minutos, TIMESTAMPDIFF(MINUTE, e.fecha_inicio, {$ahora}))) AS promedio,
+                SUM(COALESCE(e.minutos, TIMESTAMPDIFF(MINUTE, e.fecha_inicio, {$ahora}))) AS total
+            ", false)
+            ->join('tickets t', 't.id_ticket = e.id_ticket')
+            ->join('motivos_espera m', 'm.id_motivo = e.id_motivo', 'left')
+            ->groupBy('e.id_motivo, m.nombre, m.es_sistema')
+            ->orderBy('total', 'DESC');
+
+        $filas = [];
+        foreach ($this->aplicarFiltros($b, $f)->get()->getResultArray() as $fila) {
+            $filas[] = [
+                'motivo'    => $fila['motivo'] ?? 'Motivo eliminado',
+                'sistema'   => (int)($fila['es_sistema'] ?? 0) === 1,
+                'tickets'   => (int)$fila['tickets'],
+                'esperas'   => (int)$fila['esperas'],
+                'promedio'  => $fila['promedio'] !== null ? (int)round((float)$fila['promedio']) : null,
+                'total'     => $fila['total'] !== null ? (int)round((float)$fila['total']) : 0,
+            ];
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Cumplimiento del SLA por política (y su área), separando respuesta y resolución.
+     *
+     * Respuesta: hasta la primera asignación. Un ticket sin asignar cuyo plazo
+     * de respuesta ya venció cuenta como incumplido.
+     * Resolución: hasta que el técnico registra la solución. Un ticket abierto
+     * con el plazo vencido cuenta como incumplido.
+     *
+     * @return list<array{politica:string, area:string, tickets:int,
+     *                    resp_evaluados:int, resp_pct:?int,
+     *                    res_evaluados:int, res_pct:?int}>
+     */
+    public function slaPorPolitica(array $f): array
+    {
+        $ahora = $this->db->escape($this->ahora);
+
+        $b = $this->db->table('tickets t')
+            ->select("
+                t.id_sla_politica,
+                sp.nombre AS politica,
+                a.nombre AS area,
+                COUNT(*) AS tickets,
+                SUM(t.fecha_asignacion IS NOT NULL AND t.fecha_limite_respuesta IS NOT NULL) AS resp_asignados,
+                SUM(t.fecha_asignacion IS NOT NULL AND t.fecha_limite_respuesta IS NOT NULL
+                    AND t.fecha_asignacion <= t.fecha_limite_respuesta) AS resp_cumplidos,
+                SUM(t.fecha_asignacion IS NULL AND t.fecha_limite_respuesta IS NOT NULL
+                    AND t.fecha_limite_respuesta < {$ahora}) AS resp_vencidos,
+                SUM(t.fecha_resolucion IS NOT NULL AND t.fecha_vencimiento_sla IS NOT NULL) AS res_resueltos,
+                SUM(t.fecha_resolucion IS NOT NULL AND t.fecha_vencimiento_sla IS NOT NULL
+                    AND t.fecha_resolucion <= t.fecha_vencimiento_sla) AS res_cumplidos,
+                SUM(t.fecha_resolucion IS NULL AND t.fecha_vencimiento_sla IS NOT NULL
+                    AND t.fecha_vencimiento_sla < {$ahora}) AS res_vencidos
+            ", false)
+            ->join('sla_politicas sp', 'sp.id_politica = t.id_sla_politica', 'left')
+            ->join('areas_departamentos a', 'a.id_area = sp.id_area', 'left')
+            ->groupBy('t.id_sla_politica, sp.nombre, a.nombre');
+
+        $filas = [];
+        foreach ($this->aplicarFiltros($b, $f)->get()->getResultArray() as $d) {
+            $respEvaluados = (int)$d['resp_asignados'] + (int)$d['resp_vencidos'];
+            $resEvaluados  = (int)$d['res_resueltos'] + (int)$d['res_vencidos'];
+
+            $filas[] = [
+                'politica'       => $d['politica'] ?? 'Sin política (histórico)',
+                'area'           => $d['area'] ?? 'General',
+                'tickets'        => (int)$d['tickets'],
+                'resp_evaluados' => $respEvaluados,
+                'resp_pct'       => $respEvaluados ? (int)round((int)$d['resp_cumplidos'] / $respEvaluados * 100) : null,
+                'res_evaluados'  => $resEvaluados,
+                'res_pct'        => $resEvaluados ? (int)round((int)$d['res_cumplidos'] / $resEvaluados * 100) : null,
+            ];
+        }
+
+        usort($filas, static fn (array $x, array $y): int => $y['tickets'] <=> $x['tickets']);
+        return $filas;
+    }
+
+    /**
+     * Antiguedad de tickets pendientes (snapshot actual).
+     *
+     * No aplica el rango de fechas: muestra todos los tickets abiertos que
+     * cumplen los demás filtros, porque un ticket viejo sigue siendo parte del
+     * trabajo pendiente aunque se haya creado antes del período consultado.
+     *
+     * @return array{total:int, vencidos:int, promedio:?int, max:?int, buckets:list<array{etiqueta:string, total:int}>}
+     */
+    public function antiguedadAbiertos(array $f): array
+    {
+        $ahora = $this->db->escape($this->ahora);
+
+        $b = $this->db->table('tickets t')
+            ->select("t.fecha_creacion, t.fecha_vencimiento_sla,
+                      TIMESTAMPDIFF(MINUTE, t.fecha_creacion, {$ahora}) AS minutos", false)
+            ->where('t.id_estado IN (1, 2)');
+
+        if (!empty($f['id_area']))      $b->where('t.id_area_afectada', $f['id_area']);
+        if (!empty($f['id_tecnico']))   $b->where('t.id_tecnico_asignado', $f['id_tecnico']);
+        if (!empty($f['id_prioridad'])) $b->where('t.id_prioridad', $f['id_prioridad']);
+
+        $filas = $b->get()->getResultArray();
+
+        $buckets = [
+            ['etiqueta' => 'Hasta 1 día',    'total' => 0],
+            ['etiqueta' => '1 a 3 días',     'total' => 0],
+            ['etiqueta' => '3 a 7 días',     'total' => 0],
+            ['etiqueta' => 'Más de 7 días',  'total' => 0],
+        ];
+        $suma     = 0;
+        $max      = 0;
+        $vencidos = 0;
+
+        foreach ($filas as $fila) {
+            $minutos = max(0, (int)$fila['minutos']);
+            $suma   += $minutos;
+            $max     = max($max, $minutos);
+
+            if ($minutos < 1440) {
+                $buckets[0]['total']++;
+            } elseif ($minutos < 4320) {
+                $buckets[1]['total']++;
+            } elseif ($minutos < 10080) {
+                $buckets[2]['total']++;
+            } else {
+                $buckets[3]['total']++;
+            }
+
+            if (!empty($fila['fecha_vencimiento_sla']) && $fila['fecha_vencimiento_sla'] < $this->ahora) {
+                $vencidos++;
+            }
+        }
+
+        $total = count($filas);
+
+        return [
+            'total'    => $total,
+            'vencidos' => $vencidos,
+            'promedio' => $total ? (int)round($suma / $total) : null,
+            'max'      => $total ? $max : null,
+            'buckets'  => $buckets,
+        ];
+    }
+
+    /**
+     * Tiempo que el ticket permaneció en cada nivel de soporte, medido en los
+     * registros de asignación (incluye los que siguen abiertos hasta ahora).
+     *
+     * @return list<array{nivel:int, tickets:int, asignaciones:int, promedio:?int, total:int}>
+     */
+    public function tiempoPorNivel(array $f): array
+    {
+        $ahora = $this->db->escape($this->ahora);
+
+        $b = $this->db->table('ticket_asignaciones a')
+            ->select("
+                a.nivel,
+                COUNT(DISTINCT a.id_ticket) AS tickets,
+                COUNT(*) AS asignaciones,
+                AVG(TIMESTAMPDIFF(MINUTE, a.fecha_inicio, COALESCE(a.fecha_fin, {$ahora}))) AS promedio,
+                SUM(TIMESTAMPDIFF(MINUTE, a.fecha_inicio, COALESCE(a.fecha_fin, {$ahora}))) AS total
+            ", false)
+            ->join('tickets t', 't.id_ticket = a.id_ticket')
+            ->groupBy('a.nivel');
+
+        if (!empty($f['desde']))        $b->where('t.fecha_creacion >=', $f['desde'] . ' 00:00:00');
+        if (!empty($f['hasta']))        $b->where('t.fecha_creacion <=', $f['hasta'] . ' 23:59:59');
+        if (!empty($f['id_area']))      $b->where('t.id_area_afectada', $f['id_area']);
+        if (!empty($f['id_tecnico']))   $b->where('a.id_tecnico', $f['id_tecnico']);
+        if (!empty($f['id_prioridad'])) $b->where('t.id_prioridad', $f['id_prioridad']);
+
+        $datos = [];
+        foreach ($b->get()->getResultArray() as $fila) {
+            $datos[(int)$fila['nivel']] = $fila;
+        }
+
+        $filas = [];
+        foreach ([1, 2, 3] as $nivel) {
+            $d = $datos[$nivel] ?? null;
+            $filas[] = [
+                'nivel'        => $nivel,
+                'tickets'      => (int)($d['tickets'] ?? 0),
+                'asignaciones' => (int)($d['asignaciones'] ?? 0),
+                'promedio'     => isset($d['promedio']) && $d['promedio'] !== null ? (int)round((float)$d['promedio']) : null,
+                'total'        => isset($d['total']) && $d['total'] !== null ? (int)round((float)$d['total']) : 0,
+            ];
+        }
+
+        return $filas;
+    }
 }

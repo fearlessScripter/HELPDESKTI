@@ -34,6 +34,8 @@ $routes->post('/tickets/asignar-pendientes', 'Tickets::asignarPendientes');
 $routes->post('/tickets/escalar', 'Tickets::escalar');
 $routes->post('/tickets/escalar-proveedor', 'Tickets::escalarProveedor');
 $routes->post('/tickets/cerrar-proveedor', 'Tickets::cerrarProveedor');
+$routes->post('/tickets/poner-en-espera', 'Tickets::ponerEnEspera');
+$routes->post('/tickets/reanudar', 'Tickets::reanudar');
 $routes->post('/tickets/resolver', 'Tickets::resolver');
 $routes->post('/tickets/cerrar', 'Tickets::cerrar');
 
@@ -64,3 +66,13 @@ $routes->post('/usuarios/actualizar', 'Usuarios::actualizar');
 $routes->post('/usuarios/estado', 'Usuarios::cambiarEstado');
 $routes->post('/usuarios/password', 'Usuarios::restablecerPassword');
 $routes->get('/reportes', 'Reportes::index');
+
+// Configuración (solo Administrador)
+$routes->get('/configuracion', 'Configuracion::index');
+$routes->post('/configuracion/actualizar', 'Configuracion::actualizar');
+$routes->post('/configuracion/sla/guardar', 'Configuracion::guardarSla');
+$routes->post('/configuracion/sla/estado', 'Configuracion::estadoSla');
+$routes->post('/configuracion/areas/guardar', 'Configuracion::guardarArea');
+$routes->post('/configuracion/areas/estado', 'Configuracion::estadoArea');
+$routes->post('/configuracion/motivos/guardar', 'Configuracion::guardarMotivo');
+$routes->post('/configuracion/motivos/estado', 'Configuracion::estadoMotivo');

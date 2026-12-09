@@ -12,8 +12,11 @@ use App\Models\EstadoTicketModel;
 use App\Models\PrioridadModel;
 use App\Models\TicketAsignacionModel;
 use App\Models\TicketProveedorModel;
+use App\Models\MotivoEsperaModel;
 use App\Libraries\Notificador;
 use App\Libraries\AsignadorTickets;
+use App\Libraries\CicloVida;
+use App\Libraries\PoliticasSla;
 
 class Tickets extends BaseController
 {
@@ -27,6 +30,9 @@ class Tickets extends BaseController
     protected AsignadorTickets $asignador;
     protected TicketAsignacionModel $asignacionModel;
     protected TicketProveedorModel $proveedorModel;
+    protected MotivoEsperaModel $motivoEsperaModel;
+    protected CicloVida $cicloVida;
+    protected PoliticasSla $politicasSla;
 
     /** Longitud máxima del motivo en asignaciones y escalamientos (nivel y proveedor). */
     private const MAX_MOTIVO = 255;
@@ -43,6 +49,9 @@ class Tickets extends BaseController
         $this->asignador         = new AsignadorTickets($this->ticketModel, $this->usuarioModel, $this->notificador);
         $this->asignacionModel   = new TicketAsignacionModel();
         $this->proveedorModel    = new TicketProveedorModel();
+        $this->motivoEsperaModel = new MotivoEsperaModel();
+        $this->cicloVida         = new CicloVida();
+        $this->politicasSla      = new PoliticasSla();
     }
 
     private function getSessionData()
@@ -241,13 +250,21 @@ class Tickets extends BaseController
             return redirect()->back()->withInput();
         }
 
-        // 1. Calcular prioridad y SLA
+        // 1. Calcular prioridad y resolver la política de SLA vigente.
+        //    La política se elige por área + prioridad + fecha de creación, y se
+        //    guarda su copia (snapshot) en el ticket. Editar o vencer la política
+        //    después solo afectará a los tickets nuevos de ese alcance.
         $prioInfo = $this->ticketModel->calcularPrioridad($impacto, $urgencia, $idArea);
         $idPrioridad = $prioInfo['id_prioridad'];
-        $minutosSla = $prioInfo['minutos_sla'];
         $ahora = time();
         $now = date('Y-m-d H:i:s', $ahora);
+
+        $politica = $this->politicasSla->resolver($idArea, $idPrioridad, $now);
+        $minutosSla      = $politica['minutos_resolucion'];
+        $minutosRespuesta = $politica['minutos_respuesta'];
+
         $fechaVencimientoSla = date('Y-m-d H:i:s', $ahora + $minutosSla * 60);
+        $fechaLimiteRespuesta = date('Y-m-d H:i:s', $ahora + $minutosRespuesta * 60);
 
         // 2-3. Insertar ticket con su código correlativo (TK-xxxx), seguro ante creaciones simultáneas
         try {
@@ -259,6 +276,7 @@ class Tickets extends BaseController
                 'nivel_impacto'         => $impacto,
                 'nivel_urgencia'        => $urgencia,
                 'id_prioridad'          => $idPrioridad,
+                'id_sla_politica'       => $politica['id_politica'],
                 'id_estado'             => 1, // Pendiente
                 'nivel_actual'          => 1, // Todo ticket entra por N1
                 'asunto'                => $asunto,
@@ -269,6 +287,7 @@ class Tickets extends BaseController
                 'fecha_resolucion'      => null,
                 'fecha_cierre'          => null,
                 'fecha_vencimiento_sla' => $fechaVencimientoSla,
+                'fecha_limite_respuesta'=> $fechaLimiteRespuesta,
             ]);
         } catch (\Throwable $e) {
             // dos envíos del mismo formulario llegaron a la vez: el índice único de token_envio
@@ -288,12 +307,16 @@ class Tickets extends BaseController
         $idTicket = $creado['id'];
         $codigo   = $creado['codigo'];
 
-        // 4. Registrar en historial
+        // 4. Abrir el primer segmento del ciclo de vida (Pendiente) y registrar en historial.
+        $this->cicloVida->abrirEstado($idTicket, 1, $data['id_usuario'], 'Ticket creado', $now);
+
         $this->historialModel->registrarAccion(
             $idTicket,
             $data['id_usuario'],
             'Ticket Creado',
-            "Ticket creado con prioridad {$prioInfo['nombre']}. Estado inicial: Pendiente."
+            "Ticket creado con prioridad {$prioInfo['nombre']}. Estado inicial: Pendiente. "
+                . "Política de SLA: {$politica['politica_nombre']} "
+                . "(respuesta {$politica['minutos_respuesta']} min, resolución {$politica['minutos_resolucion']} min)."
         );
 
         // 5. Notificar administradores
@@ -427,6 +450,13 @@ class Tickets extends BaseController
                 ->orderBy('fecha', 'ASC')
                 ->findAll();
         }
+
+        // Ciclo de vida: segmentos por estado, esperas y motivos disponibles.
+        $data['cicloEstados']   = $this->cicloVida->historialEstados((int)$ticket['id_ticket']);
+        $data['esperas']        = $this->cicloVida->esperas((int)$ticket['id_ticket']);
+        $data['esperaAbierta']  = $this->cicloVida->esperaAbierta((int)$ticket['id_ticket']);
+        $data['minutosEspera']  = $this->cicloVida->minutosEspera((int)$ticket['id_ticket']);
+        $data['motivosEspera']  = $this->motivoEsperaModel->getManuales();
 
         // El solicitante no ve la prioridad: se quita del registro "Ticket creado con prioridad x como estaba antes"
         // (el historial guardado no cambia, el administrador y el técnico lo siguen viendo completo)
@@ -774,6 +804,13 @@ class Tickets extends BaseController
             return redirect()->back();
         }
 
+        // Una espera manual abierta y un caso con proveedor no se mezclan:
+        // el ticket debe estar en atención activa para abrir el caso.
+        if ($this->cicloVida->esperaAbierta($idTicket) !== null) {
+            session()->setFlashdata('error', 'El ticket tiene una espera abierta. Reanúdalo antes de registrar un caso con proveedor.');
+            return redirect()->back();
+        }
+
         $now = date('Y-m-d H:i:s');
         $this->proveedorModel->insert([
             'id_ticket'   => $idTicket,
@@ -784,6 +821,30 @@ class Tickets extends BaseController
             'fecha'       => $now,
             'id_usuario'  => $data['id_usuario'],
         ]);
+        $idCasoProveedor = (int)$this->proveedorModel->insertID();
+
+        // La espera del proveedor es un subregistro de "En Proceso". Si la
+        // política del ticket pausa en espera, al cerrar el caso se extiende el SLA.
+        // Si la espera no puede abrirse, se revierte el caso para no dejar un N4
+        // abierto sin pausa ni trazabilidad.
+        $idMotivoProveedor = $this->motivoEsperaModel->idProveedor();
+        $espera = $idMotivoProveedor !== null
+            ? $this->cicloVida->ponerEnEspera(
+                $idTicket,
+                $idMotivoProveedor,
+                "Caso {$numeroCaso} con {$proveedor}",
+                $data['id_usuario'],
+                $now
+            )
+            : null;
+
+        if ($espera === null || !$espera['ok'] || $espera['id_espera'] === null) {
+            $this->proveedorModel->delete($idCasoProveedor);
+            session()->setFlashdata('error', 'No se pudo abrir la espera del caso con proveedor. Inténtalo nuevamente.');
+            return redirect()->back();
+        }
+
+        $this->proveedorModel->update($idCasoProveedor, ['id_espera' => (int)$espera['id_espera']]);
 
         $etiquetaRol = $data['rol'] === 'Administrador' ? 'el administrador' : 'el técnico';
         $this->historialModel->registrarAccion(
@@ -791,7 +852,8 @@ class Tickets extends BaseController
             $data['id_usuario'],
             'Escalado a Proveedor',
             "Caso N4 con {$proveedor} (caso {$numeroCaso}) registrado por {$etiquetaRol} {$data['nombre']}. "
-                . "Motivo: {$motivo}. El nivel, el técnico dueño y el SLA no cambian."
+                . "Motivo: {$motivo}. El nivel y el técnico dueño no cambian. "
+                . "El ticket queda en espera del proveedor (el SLA se pausa si la política lo define)."
         );
 
         if ($data['rol'] === 'Administrador') {
@@ -863,13 +925,29 @@ class Tickets extends BaseController
             'id_usuario_cierre'  => $data['id_usuario'],
         ]);
 
+        // Cierra la espera del proveedor. Si la política del ticket pausa en
+        // espera, el SLA se extiende por los minutos que duró el caso.
+        $idEspera = (int)($caso['id_espera'] ?? 0);
+        $espera   = $this->cicloVida->reanudar(
+            (int)$caso['id_ticket'],
+            $data['id_usuario'],
+            $idEspera > 0 ? $idEspera : null,
+            $now
+        );
+
         $etiquetaRol = $data['rol'] === 'Administrador' ? 'el administrador' : 'el técnico';
+        $textoEspera = '';
+        if ($espera['ok']) {
+            $textoEspera = ' Espera del proveedor: ' . formato_minutos($espera['minutos']) . '.'
+                . ($espera['aplicado_sla'] ? ' SLA extendido por la espera.' : ' El SLA no se pausó.');
+        }
+
         $this->historialModel->registrarAccion(
             (int)$caso['id_ticket'],
             $data['id_usuario'],
             'Caso Proveedor Cerrado',
             "Caso con {$caso['proveedor']} ({$caso['numero_caso']}) cerrado por {$etiquetaRol} {$data['nombre']}. "
-                . "Solución del proveedor: {$solucion}"
+                . "Solución del proveedor: {$solucion}" . $textoEspera
         );
 
         if ($data['rol'] === 'Administrador' && !empty($ticket['id_tecnico_asignado'])) {
@@ -889,6 +967,131 @@ class Tickets extends BaseController
 
         session()->setFlashdata('success', 'Caso con proveedor cerrado. El ticket sigue en N3: registra ahora la solución definitiva.');
         return redirect()->to('/tickets/detalles/' . (int)$caso['id_ticket']);
+    }
+
+    /**
+     * Pone el ticket En Proceso en espera (usuario, repuestos, autorización...).
+     * La espera es un subregistro: el estado principal sigue siendo En Proceso.
+     */
+    public function ponerEnEspera()
+    {
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+
+        if (!in_array($data['rol'], ['Administrador', 'Técnico'], true)) {
+            session()->setFlashdata('error', 'No tienes permiso para poner un ticket en espera.');
+            return redirect()->back();
+        }
+
+        $idTicket = (int)$this->request->getPost('id_ticket');
+        $idMotivo = (int)$this->request->getPost('id_motivo');
+        $detalle  = mb_substr(trim((string)$this->request->getPost('detalle')), 0, self::MAX_MOTIVO);
+        $ticket   = $this->ticketModel->find($idTicket);
+
+        if (!$ticket) {
+            session()->setFlashdata('error', 'Ticket no encontrado.');
+            return redirect()->back();
+        }
+        if ((int)$ticket['id_estado'] !== 2) {
+            session()->setFlashdata('error', 'Solo se puede poner en espera un ticket En Proceso.');
+            return redirect()->back();
+        }
+        if ($data['rol'] === 'Técnico' && (int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
+            session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede ponerlo en espera.');
+            return redirect()->back();
+        }
+
+        $motivo = $this->motivoEsperaModel->find($idMotivo);
+        if (!$motivo || (int)($motivo['activo'] ?? 0) !== 1 || (int)($motivo['es_sistema'] ?? 0) === 1) {
+            session()->setFlashdata('error', 'Selecciona un motivo de espera válido.');
+            return redirect()->back();
+        }
+
+        $resultado = $this->cicloVida->ponerEnEspera($idTicket, $idMotivo, $detalle !== '' ? $detalle : null, $data['id_usuario']);
+        if (!$resultado['ok']) {
+            session()->setFlashdata('error', $resultado['mensaje']);
+            return redirect()->back();
+        }
+
+        $this->historialModel->registrarAccion(
+            $idTicket,
+            $data['id_usuario'],
+            'Ticket en Espera',
+            "El ticket quedó en espera por «{$motivo['nombre']}»."
+                . ($detalle !== '' ? " Detalle: {$detalle}." : '')
+                . " El estado principal sigue siendo En Proceso."
+        );
+
+        if ($data['rol'] === 'Técnico') {
+            $this->notificador->enviarAAdministradores(
+                "El ticket #{$ticket['codigo_ticket']} quedó en espera: {$motivo['nombre']}.",
+                'info',
+                $idTicket
+            );
+        }
+
+        session()->setFlashdata('success', 'Ticket puesto en espera. El tiempo de espera quedará registrado en el ciclo de vida.');
+        return redirect()->to('/tickets/detalles/' . $idTicket);
+    }
+
+    /**
+     * Reanuda el ticket: cierra la espera abierta y, si la política lo define,
+     * extiende el SLA por los minutos que estuvo detenido.
+     */
+    public function reanudar()
+    {
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+
+        if (!in_array($data['rol'], ['Administrador', 'Técnico'], true)) {
+            session()->setFlashdata('error', 'No tienes permiso para reanudar un ticket.');
+            return redirect()->back();
+        }
+
+        $idTicket = (int)$this->request->getPost('id_ticket');
+        $idEspera = (int)$this->request->getPost('id_espera');
+        $ticket   = $this->ticketModel->find($idTicket);
+
+        if (!$ticket) {
+            session()->setFlashdata('error', 'Ticket no encontrado.');
+            return redirect()->back();
+        }
+        if ((int)$ticket['id_estado'] !== 2) {
+            session()->setFlashdata('error', 'Solo se puede reanudar un ticket En Proceso.');
+            return redirect()->back();
+        }
+        if ($data['rol'] === 'Técnico' && (int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
+            session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede reanudarlo.');
+            return redirect()->back();
+        }
+
+        // La espera de un caso con proveedor se cierra desde el cierre del caso,
+        // no manualmente: así el SLA y el caso N4 se mantienen sincronizados.
+        $esperaAbierta = $this->cicloVida->esperaAbierta($idTicket);
+        if ($esperaAbierta !== null && (int)($esperaAbierta['es_sistema'] ?? 0) === 1) {
+            session()->setFlashdata('error', 'La espera corresponde a un caso con proveedor. Ciérralo desde el caso para reanudar el ticket.');
+            return redirect()->back();
+        }
+
+        $resultado = $this->cicloVida->reanudar($idTicket, $data['id_usuario'], $idEspera > 0 ? $idEspera : null);
+        if (!$resultado['ok']) {
+            session()->setFlashdata('error', $resultado['mensaje']);
+            return redirect()->back();
+        }
+
+        $sla = $resultado['aplicado_sla']
+            ? ' El SLA se extendió por el tiempo de espera (política con pausa).'
+            : ' El SLA no se pausó (la política no descuenta esperas).';
+
+        $this->historialModel->registrarAccion(
+            $idTicket,
+            $data['id_usuario'],
+            'Ticket Reanudado',
+            'El ticket volvió a atención activa tras ' . formato_minutos($resultado['minutos']) . ' de espera.' . $sla
+        );
+
+        session()->setFlashdata('success', 'Ticket reanudado tras ' . formato_minutos($resultado['minutos']) . ' de espera.' . $sla);
+        return redirect()->to('/tickets/detalles/' . $idTicket);
     }
 
     public function resolver()
@@ -938,12 +1141,20 @@ class Tickets extends BaseController
         }
 
         $now = date('Y-m-d H:i:s');
+
+        // Cierra cualquier espera abierta antes de resolver. Si la política
+        // pausa en espera, el vencimiento del SLA se extiende aquí.
+        $espera = $this->cicloVida->cerrarEsperasAbiertas($idTicket, $data['id_usuario'], $now);
+
         $this->ticketModel->update($idTicket, [
             'solucion_aplicada' => $solucion,
             'id_estado'         => 3, // Resuelto (esperando confirmación del solicitante)
             'nivel_resolucion'  => (int)($ticket['nivel_actual'] ?? 1),
             'fecha_resolucion'  => $now,
         ]);
+
+        // Ciclo de vida: cierra "En Proceso" y abre "Resuelto".
+        $this->cicloVida->cambiarEstado($idTicket, 3, $data['id_usuario'], 'Solución registrada', $now);
 
         // Cerrar el registro de asignación abierto (reloj del OLA por nivel)
         $this->ticketModel->db->table('ticket_asignaciones')
@@ -956,6 +1167,9 @@ class Tickets extends BaseController
             $data['id_usuario'],
             'Solución Registrada',
             "El técnico registró la solución y marcó el ticket como Resuelto. Solución: {$solucion}"
+                . ($espera['esperas'] > 0
+                    ? ' Esperas cerradas: ' . $espera['esperas'] . ' (' . formato_minutos($espera['minutos']) . ').'
+                    : '')
         );
 
         // Notificar al solicitante para que revise y cierre
@@ -1005,6 +1219,9 @@ class Tickets extends BaseController
             ->where('id_ticket', $idTicket)
             ->where('fecha_fin IS NULL', null, false)
             ->update(['fecha_fin' => $now]);
+
+        // Ciclo de vida: cierra "Resuelto" y abre "Cerrado".
+        $this->cicloVida->cambiarEstado($idTicket, 4, $data['id_usuario'], 'Cierre confirmado', $now);
 
         $this->historialModel->registrarAccion(
             $idTicket,

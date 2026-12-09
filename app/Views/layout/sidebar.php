@@ -22,15 +22,6 @@ $active = $active ?? 'inicio';
         <span>Tickets</span>
     </a>
 
-    <!-- Problemas frecuentes (autoservicio N0): para Solicitante y Administrador.
-         El Técnico no lo usa: ya cuenta con la Base de conocimientos. -->
-    <?php if ($rol !== 'Técnico'): ?>
-    <a href="<?= base_url('/problemas-frecuentes') ?>" class="<?= $active === 'problemas_frecuentes' ? 'active' : '' ?>">
-        <i class="bi bi-life-preserver"></i>
-        <span>Problemas frecuentes</span>
-    </a>
-    <?php endif; ?>
-
     <!-- Usuarios: Solo Administrador -->
     <?php if ($rol === 'Administrador'): ?>
     <a href="<?= base_url('/usuarios') ?>" class="<?= $active === 'usuarios' ? 'active' : '' ?>">
@@ -47,11 +38,25 @@ $active = $active ?? 'inicio';
     </a>
     <?php endif; ?>
 
+    <!-- Problemas frecuentes (autoservicio N0): para Solicitante y Administrador.
+         El Técnico no lo usa: ya cuenta con la Base de conocimientos. -->
+    <?php if ($rol !== 'Técnico'): ?>
+    <a href="<?= base_url('/problemas-frecuentes') ?>" class="<?= $active === 'problemas_frecuentes' ? 'active' : '' ?>">
+        <i class="bi bi-life-preserver"></i>
+        <span>Problemas frecuentes</span>
+    </a>
+    <?php endif; ?>
+
     <!-- Reportes: Solo Administrador -->
     <?php if ($rol === 'Administrador'): ?>
     <a href="<?= base_url('/reportes') ?>" class="<?= $active === 'reportes' ? 'active' : '' ?>">
         <i class="bi bi-bar-chart"></i>
         <span>Reportes</span>
+    </a>
+    <!-- Configuración queda al final del menú, justo sobre el botón Acerca de -->
+    <a href="<?= base_url('/configuracion') ?>" class="sidebar-config <?= $active === 'configuracion' ? 'active' : '' ?>">
+        <i class="bi bi-gear"></i>
+        <span>Configuración</span>
     </a>
     <?php endif; ?>
 
@@ -93,8 +98,10 @@ $active = $active ?? 'inicio';
     /* Capa propia para el menú lateral: sin esto, el contenido con position (ej. las .card de Bootstrap)
        se dibuja encima y tapa el panel "Acerca de", que sobresale hacia la derecha.
        1030 = nivel de barras fijas de Bootstrap: queda bajo modales (1050+) y sus fondos. */
-    .sidebar { z-index: 1030; }
+    .sidebar { z-index: 1030; display: flex; flex-direction: column; overflow-y: auto; padding-bottom: 90px; }
     .sidebar-acerca { position: absolute; left: 15px; bottom: 20px; }
+    /* Empuja Configuración al final del menú, dejando espacio para el botón Acerca de */
+    .sidebar a.sidebar-config { margin-top: auto; }
     .btn-acerca {
         width: 42px; height: 42px; display: flex; align-items: center; justify-content: center;
         border: 1px solid #495057; border-radius: 8px; background-color: #343a40; color: #ced4da;

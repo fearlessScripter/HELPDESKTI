@@ -31,8 +31,8 @@ $estadoCumplimiento = static function (?float $pct, int $meta): array {
     if ($pct >= $meta - 15) return ['text-warning-emphasis', 'bi-exclamation-circle-fill', 'Bajo la meta'];
     return ['text-danger', 'bi-x-circle-fill', 'Crítico'];
 };
-$metaSla = 90;
-$metaOla = 90;
+$metaSla = $metaSla ?? 90;
+$metaOla = $metaOla ?? 90;
 [$claseSla, $iconoSla, $textoSla] = $estadoCumplimiento($r['sla_cumplimiento'], $metaSla);
 [$claseOla, $iconoOla, $textoOla] = $estadoCumplimiento($r['ola_cumplimiento'], $metaOla);
 
@@ -384,6 +384,203 @@ $this->setVar('topbar', [
                     </table>
                 </div>
                 <div class="small text-muted mt-2"><strong>Tiempo de trabajo del técnico:</strong> promedio desde que se le asigna el ticket hasta que registra la solución. (El <em>tiempo total de resolución</em> de arriba cuenta desde la creación del ticket, incluyendo la espera de asignación.)</div>
+            </div>
+        </div>
+
+        <!-- SLA por política y ciclo de vida -->
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-body">
+                <h5 class="fw-bold mb-1">Cumplimiento SLA por Política</h5>
+                <p class="small text-muted mb-3">
+                    La respuesta se mide hasta la primera asignación y la resolución hasta que el técnico registra la solución.
+                    Un ticket sin asignar o sin resolver cuyo plazo ya venció cuenta como incumplido.
+                </p>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead class="text-muted small">
+                            <tr>
+                                <th>Política</th>
+                                <th>Área</th>
+                                <th class="text-center">Tickets</th>
+                                <th class="text-center">Respuesta</th>
+                                <th class="text-center">Resolución</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php if (!empty($slaPoliticas)): ?>
+                                <?php foreach ($slaPoliticas as $sp): ?>
+                                    <?php
+                                        [$clsResp, $icoResp, $txtResp] = $estadoCumplimiento($sp['resp_pct'] !== null ? (float)$sp['resp_pct'] : null, $metaSla);
+                                        [$clsRes, $icoRes, $txtRes]   = $estadoCumplimiento($sp['res_pct'] !== null ? (float)$sp['res_pct'] : null, $metaSla);
+                                    ?>
+                                    <tr>
+                                        <td class="fw-semibold"><?= esc($sp['politica']) ?></td>
+                                        <td><?= esc($sp['area']) ?></td>
+                                        <td class="text-center"><?= (int)$sp['tickets'] ?></td>
+                                        <td class="text-center <?= $clsResp ?>" title="<?= esc($txtResp) ?>">
+                                            <i class="bi <?= $icoResp ?>"></i>
+                                            <?= $sp['resp_pct'] !== null ? $sp['resp_pct'] . '%' : 'Sin datos' ?>
+                                            <div class="small text-muted"><?= (int)$sp['resp_evaluados'] ?> evaluado(s)</div>
+                                        </td>
+                                        <td class="text-center <?= $clsRes ?>" title="<?= esc($txtRes) ?>">
+                                            <i class="bi <?= $icoRes ?>"></i>
+                                            <?= $sp['res_pct'] !== null ? $sp['res_pct'] . '%' : 'Sin datos' ?>
+                                            <div class="small text-muted"><?= (int)$sp['res_evaluados'] ?> evaluado(s)</div>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            <?php else: ?>
+                                <tr><td colspan="5" class="text-center text-muted py-3">No hay tickets con política en el período.</td></tr>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-4 mb-4">
+            <div class="col-lg-6">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <h5 class="fw-bold mb-1">Tiempo por Estado</h5>
+                        <p class="small text-muted mb-3">Suma de los segmentos del ciclo de vida de cada ticket. Los segmentos abiertos cuentan hasta ahora.</p>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead class="text-muted small">
+                                    <tr>
+                                        <th>Estado</th>
+                                        <th class="text-center">Tickets</th>
+                                        <th class="text-center">Promedio</th>
+                                        <th class="text-center">Total acumulado</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($tiempoEstados as $te): ?>
+                                    <tr>
+                                        <td class="fw-semibold"><?= esc($te['nombre']) ?></td>
+                                        <td class="text-center"><?= (int)$te['tickets'] ?></td>
+                                        <td class="text-center"><?= $te['promedio'] !== null ? formato_minutos($te['promedio']) : '—' ?></td>
+                                        <td class="text-center"><?= formato_minutos((int)$te['total']) ?></td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <h5 class="fw-bold mb-1">Esperas por Motivo</h5>
+                        <p class="small text-muted mb-3">Tiempo en que el ticket quedó detenido. La espera es un subregistro de «En Proceso»: no cambia el estado principal.</p>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead class="text-muted small">
+                                    <tr>
+                                        <th>Motivo</th>
+                                        <th class="text-center">Tickets</th>
+                                        <th class="text-center">Promedio</th>
+                                        <th class="text-center">Total</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php if (!empty($esperasMotivo)): ?>
+                                        <?php foreach ($esperasMotivo as $em): ?>
+                                        <tr>
+                                            <td class="fw-semibold">
+                                                <?= esc($em['motivo']) ?>
+                                                <?= $em['sistema'] ? '<span class="badge bg-dark ms-1">Sistema</span>' : '' ?>
+                                            </td>
+                                            <td class="text-center"><?= (int)$em['tickets'] ?></td>
+                                            <td class="text-center"><?= $em['promedio'] !== null ? formato_minutos($em['promedio']) : '—' ?></td>
+                                            <td class="text-center"><?= formato_minutos((int)$em['total']) ?></td>
+                                        </tr>
+                                        <?php endforeach; ?>
+                                    <?php else: ?>
+                                        <tr><td colspan="4" class="text-center text-muted py-3">No se registraron esperas en el período.</td></tr>
+                                    <?php endif; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-4 mb-4">
+            <div class="col-lg-7">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <h5 class="fw-bold mb-1">Antiguedad de Tickets Pendientes</h5>
+                        <p class="small text-muted mb-3">Tickets Pendientes y En Proceso en este momento (no depende del rango de fechas, sí de los demás filtros).</p>
+                        <?php $maxBucket = max(1, ...array_column($antiguedad['buckets'], 'total')); ?>
+                        <?php foreach ($antiguedad['buckets'] as $bucket): ?>
+                            <?php $pctBucket = $antiguedad['total'] ? round($bucket['total'] / $antiguedad['total'] * 100) : 0; ?>
+                            <div class="barra-fila mb-3" title="<?= esc($bucket['etiqueta']) ?>: <?= (int)$bucket['total'] ?> ticket(s) · <?= $pctBucket ?>%">
+                                <div class="d-flex justify-content-between small mb-1">
+                                    <span><?= esc($bucket['etiqueta']) ?></span>
+                                    <span class="fw-semibold"><?= (int)$bucket['total'] ?> <span class="text-muted fw-normal">(<?= $pctBucket ?>%)</span></span>
+                                </div>
+                                <div class="barra-pista"><div class="barra-valor" style="width: <?= round($bucket['total'] / $maxBucket * 100) ?>%"></div></div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-5">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <h5 class="fw-bold mb-3">Resumen de Tickets Pendientes</h5>
+                        <div class="d-flex justify-content-between border-bottom py-2">
+                            <span class="text-muted">Tickets abiertos</span>
+                            <span class="fw-bold"><?= (int)$antiguedad['total'] ?></span>
+                        </div>
+                        <div class="d-flex justify-content-between border-bottom py-2">
+                            <span class="text-muted">Con SLA vencido</span>
+                            <span class="fw-bold <?= $antiguedad['vencidos'] > 0 ? 'text-danger' : 'text-success' ?>"><?= (int)$antiguedad['vencidos'] ?></span>
+                        </div>
+                        <div class="d-flex justify-content-between border-bottom py-2">
+                            <span class="text-muted">Antiguedad promedio</span>
+                            <span class="fw-semibold"><?= $antiguedad['promedio'] !== null ? formato_minutos($antiguedad['promedio']) : '—' ?></span>
+                        </div>
+                        <div class="d-flex justify-content-between py-2">
+                            <span class="text-muted">Ticket más antiguo</span>
+                            <span class="fw-semibold"><?= $antiguedad['max'] !== null ? formato_minutos($antiguedad['max']) : '—' ?></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-body">
+                <h5 class="fw-bold mb-1">Tiempo por Nivel de Soporte</h5>
+                <p class="small text-muted mb-3">Tiempo que el ticket permaneció en cada nivel, medido en los registros de asignación. Los registros abiertos cuentan hasta ahora.</p>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead class="text-muted small">
+                            <tr>
+                                <th>Nivel</th>
+                                <th class="text-center">Tickets</th>
+                                <th class="text-center">Asignaciones</th>
+                                <th class="text-center">Promedio</th>
+                                <th class="text-center">Total acumulado</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($tiempoNivel as $tn): ?>
+                            <tr>
+                                <td><span class="badge bg-primary">N<?= (int)$tn['nivel'] ?></span></td>
+                                <td class="text-center"><?= (int)$tn['tickets'] ?></td>
+                                <td class="text-center"><?= (int)$tn['asignaciones'] ?></td>
+                                <td class="text-center"><?= $tn['promedio'] !== null ? formato_minutos($tn['promedio']) : '—' ?></td>
+                                <td class="text-center"><?= formato_minutos((int)$tn['total']) ?></td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
 

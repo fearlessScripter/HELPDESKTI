@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Models\AreaModel;
+use App\Models\ConfiguracionModel;
 use App\Models\PrioridadModel;
 use App\Models\ReporteModel;
 use App\Models\TicketModel;
@@ -114,6 +115,11 @@ class Reportes extends BaseController
             'ocupacion'       => $reporte->ocupacionTecnicos(),
             'n0'              => $reporte->resumenN0($filtros),
             'tecnicosDesempeno' => $reporte->desempenoTecnicos($filtros),
+            'tiempoEstados'   => $reporte->tiempoPorEstado($filtros),
+            'esperasMotivo'   => $reporte->esperasPorMotivo($filtros),
+            'slaPoliticas'    => $reporte->slaPorPolitica($filtros),
+            'antiguedad'      => $reporte->antiguedadAbiertos($filtros),
+            'tiempoNivel'     => $reporte->tiempoPorNivel($filtros),
             'auditoria'       => $auditoria,
             'auditoriaCompleta' => $auditoriaCompleta,
             'maxAuditoriaImpresion' => self::MAX_AUDITORIA_IMPRESION,
@@ -123,6 +129,13 @@ class Reportes extends BaseController
             'prioridades'     => (new PrioridadModel())->orderBy('id_prioridad', 'DESC')->findAll(),
             'olaPorcentaje'   => ReporteModel::OLA_PORCENTAJE,
         ];
+
+        // Metas administrables (Configuración → Parámetros). Se leen antes de
+        // pintar la vista para que las tarjetas de cumplimiento las respeten.
+        $config     = new ConfiguracionModel();
+        $data['metaSla']  = $config->entero('reportes.meta_sla', 90);
+        $data['metaOla']  = $config->entero('reportes.meta_ola', 90);
+        $data['avisoSla'] = $config->entero('sla.aviso_porcentaje', 75);
 
         return view('reportes/index', $data);
     }

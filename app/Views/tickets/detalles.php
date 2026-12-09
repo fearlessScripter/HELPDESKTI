@@ -33,18 +33,28 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                         <div class="card-header bg-white pt-4 pb-3 border-bottom text-start">
                             <div class="d-flex justify-content-between align-items-center mb-2">
                                 <h4 class="fw-bold mb-0 asunto-detalle"><?= esc($ticket['asunto']) ?></h4>
-                                <?php if ($ticket['estado_nombre'] === 'Pendiente'): ?>
-                                    <span class="badge bg-danger fs-6">Pendiente</span>
-                                <?php elseif ($ticket['estado_nombre'] === 'En Proceso'): ?>
-                                    <span class="badge bg-warning text-dark fs-6">En Proceso</span>
-                                <?php elseif ($ticket['estado_nombre'] === 'Resuelto'): ?>
-                                    <span class="badge bg-success fs-6">Resuelto</span>
-                                <?php else: ?>
-                                    <span class="badge bg-secondary fs-6">Cerrado</span>
-                                <?php endif; ?>
+                                <div class="text-end">
+                                    <?php if ($ticket['estado_nombre'] === 'Pendiente'): ?>
+                                        <span class="badge bg-danger fs-6">Pendiente</span>
+                                    <?php elseif ($ticket['estado_nombre'] === 'En Proceso'): ?>
+                                        <span class="badge bg-warning text-dark fs-6">En Proceso</span>
+                                    <?php elseif ($ticket['estado_nombre'] === 'Resuelto'): ?>
+                                        <span class="badge bg-success fs-6">Resuelto</span>
+                                    <?php else: ?>
+                                        <span class="badge bg-secondary fs-6">Cerrado</span>
+                                    <?php endif; ?>
+                                    <?php if (!empty($esperaAbierta)): ?>
+                                        <span class="badge bg-info text-dark fs-6 ms-1" title="<?= esc($esperaAbierta['motivo_nombre'] ?? 'Espera') ?>">
+                                            <i class="bi bi-pause-circle me-1"></i>En espera
+                                        </span>
+                                    <?php endif; ?>
+                                </div>
                             </div>
                             <p class="text-muted mb-0">
                                 <i class="bi bi-clock"></i> Creado el <?= esc(fecha_texto($ticket['fecha_creacion'])) ?> por <strong><?= esc($ticket['solicitante_nombre']) ?></strong> (<?= esc($ticket['solicitante_rol']) ?>)
+                                <?php if (!empty($esperaAbierta)): ?>
+                                    <span class="text-info-emphasis">· En espera desde <?= esc(fecha_hora($esperaAbierta['fecha_inicio'])) ?></span>
+                                <?php endif; ?>
                             </p>
                         </div>
                         <div class="card-body p-4">
@@ -275,6 +285,93 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                         </div>
                     </div>
                     <?php endif; ?>
+
+                    <!-- Ciclo de vida: tiempos por estado y esperas.
+                         Es información interna de gestión: el solicitante no la ve. -->
+                    <?php if (($rol ?? '') !== 'Solicitante' && (!empty($cicloEstados) || !empty($esperas))): ?>
+                    <div class="card shadow-sm border-0 mb-4">
+                        <div class="card-header bg-white pt-3 pb-2 border-bottom">
+                            <h6 class="fw-bold mb-0"><i class="bi bi-hourglass-split me-2 text-primary"></i>Ciclo de Vida: Estados y Esperas</h6>
+                        </div>
+                        <div class="card-body p-4">
+                            <div class="d-flex justify-content-between align-items-center mb-3">
+                                <span class="small text-muted">Tiempo total en espera</span>
+                                <span class="badge bg-dark"><?= formato_minutos((int)($minutosEspera ?? 0)) ?></span>
+                            </div>
+
+                            <?php if (!empty($cicloEstados)): ?>
+                            <h6 class="fw-semibold small text-uppercase text-muted mb-2">Tiempo por estado</h6>
+                            <div class="table-responsive mb-3">
+                                <table class="table table-sm align-middle mb-0">
+                                    <thead class="table-light small">
+                                        <tr>
+                                            <th>Estado</th>
+                                            <th>Desde</th>
+                                            <th>Hasta</th>
+                                            <th class="text-end">Duración</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ($cicloEstados as $seg): ?>
+                                        <?php
+                                            $finSeg  = !empty($seg['fecha_fin']) ? strtotime($seg['fecha_fin']) : time();
+                                            $minSeg  = max(0, intdiv($finSeg - strtotime($seg['fecha_inicio']), 60));
+                                            $idEst   = (int)$seg['id_estado'];
+                                            $claseEst = [1 => 'bg-danger', 2 => 'bg-warning text-dark', 3 => 'bg-success', 4 => 'bg-secondary'][$idEst] ?? 'bg-secondary';
+                                        ?>
+                                        <tr>
+                                            <td><span class="badge <?= $claseEst ?>"><?= esc($seg['estado_nombre']) ?></span></td>
+                                            <td class="small"><?= esc(fecha_hora($seg['fecha_inicio'])) ?></td>
+                                            <td class="small">
+                                                <?= !empty($seg['fecha_fin'])
+                                                    ? esc(fecha_hora($seg['fecha_fin']))
+                                                    : '<span class="text-primary fw-semibold">En curso</span>' ?>
+                                            </td>
+                                            <td class="text-end small text-nowrap"><?= formato_minutos($minSeg) ?></td>
+                                        </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <?php endif; ?>
+
+                            <?php if (!empty($esperas)): ?>
+                            <h6 class="fw-semibold small text-uppercase text-muted mb-2">Esperas registradas</h6>
+                            <ul class="list-unstyled mb-0">
+                                <?php foreach ($esperas as $esp): ?>
+                                <?php
+                                    $finEsp = !empty($esp['fecha_fin']) ? strtotime($esp['fecha_fin']) : time();
+                                    $minEsp = !empty($esp['minutos']) ? (int)$esp['minutos'] : max(0, intdiv($finEsp - strtotime($esp['fecha_inicio']), 60));
+                                ?>
+                                <li class="border rounded p-2 mb-2 <?= empty($esp['fecha_fin']) ? 'border-info bg-info bg-opacity-10' : '' ?>">
+                                    <div class="d-flex justify-content-between align-items-start gap-2">
+                                        <div>
+                                            <span class="fw-semibold"><?= esc($esp['motivo_nombre'] ?? 'Motivo eliminado') ?></span>
+                                            <?php if ((int)($esp['es_sistema'] ?? 0) === 1): ?>
+                                                <span class="badge bg-dark ms-1">Sistema</span>
+                                            <?php endif; ?>
+                                            <?php if (!empty($esp['detalle'])): ?>
+                                                <div class="small text-muted"><?= esc($esp['detalle']) ?></div>
+                                            <?php endif; ?>
+                                        </div>
+                                        <span class="badge <?= empty($esp['fecha_fin']) ? 'bg-info text-dark' : 'bg-light text-dark' ?> text-nowrap">
+                                            <?= empty($esp['fecha_fin']) ? 'En curso · ' : '' ?><?= formato_minutos((int)$minEsp) ?>
+                                        </span>
+                                    </div>
+                                    <div class="small text-muted mt-1">
+                                        <?= esc(fecha_hora($esp['fecha_inicio'])) ?>
+                                        <?= !empty($esp['fecha_fin']) ? ' → ' . esc(fecha_hora($esp['fecha_fin'])) : '' ?>
+                                        <?php if ((int)($esp['aplicado_sla'] ?? 0) === 1): ?>
+                                            · <span class="text-success"><i class="bi bi-pause-circle"></i> SLA pausado</span>
+                                        <?php endif; ?>
+                                    </div>
+                                </li>
+                                <?php endforeach; ?>
+                            </ul>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                    <?php endif; ?>
                 </div>
 
                 <!-- Columna Derecha: Información Adicional y Flujo de Solución -->
@@ -400,6 +497,45 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                         </button>
                                     <?php endif; ?>
                                 </div>
+                            <?php endif; ?>
+
+                            <?php
+                                // Poner en espera / reanudar: la espera es un subregistro
+                                // de "En Proceso", por eso solo aparece en ese estado.
+                                $puedeGestionarEspera = (int)$ticket['id_estado'] === 2
+                                    && ($rol === 'Administrador'
+                                        || ($rol === 'Técnico' && (int)$ticket['id_tecnico_asignado'] === (int)$id_usuario));
+                                $esperaEsProveedor = !empty($esperaAbierta) && (int)($esperaAbierta['es_sistema'] ?? 0) === 1;
+                            ?>
+                            <?php if ($puedeGestionarEspera): ?>
+                            <div class="mt-3 pt-3 border-top d-grid gap-2">
+                                <?php if (!empty($esperaAbierta)): ?>
+                                    <?php if ($esperaEsProveedor): ?>
+                                        <div class="alert alert-info small mb-0 py-2">
+                                            <i class="bi bi-building me-1"></i>
+                                            En espera del proveedor<?= !empty($esperaAbierta['motivo_nombre']) ? ' (' . esc($esperaAbierta['motivo_nombre']) . ')' : '' ?>.
+                                            Cierra el caso con proveedor para reanudar la atención.
+                                        </div>
+                                    <?php else: ?>
+                                        <form action="<?= base_url('/tickets/reanudar') ?>" method="post">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="id_ticket" value="<?= (int)$ticket['id_ticket'] ?>">
+                                            <input type="hidden" name="id_espera" value="<?= (int)$esperaAbierta['id_espera'] ?>">
+                                            <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold">
+                                                <i class="bi bi-play-circle me-1"></i> Reanudar atención
+                                            </button>
+                                        </form>
+                                        <div class="small text-muted text-center">
+                                            En espera por «<?= esc($esperaAbierta['motivo_nombre'] ?? 'motivo') ?>» desde <?= esc(fecha_hora($esperaAbierta['fecha_inicio'])) ?>.
+                                        </div>
+                                    <?php endif; ?>
+                                <?php elseif (!empty($motivosEspera)): ?>
+                                    <button type="button" class="btn btn-outline-info btn-sm w-100 fw-semibold" data-bs-toggle="modal" data-bs-target="#modalEspera">
+                                        <i class="bi bi-pause-circle me-1"></i> Poner en espera
+                                    </button>
+                                    <div class="small text-muted text-center">La espera no cambia el estado En Proceso; solo registra el tiempo detenido.</div>
+                                <?php endif; ?>
+                            </div>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -538,6 +674,57 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
 <?= $this->endSection() ?>
 
 <?= $this->section('modales') ?>
+<?php
+    // Modal para registrar una espera manual (no aplica al caso N4, que se abre solo).
+    $puedePonerEspera = (int)$ticket['id_estado'] === 2
+        && empty($esperaAbierta)
+        && !empty($motivosEspera)
+        && ($rol === 'Administrador'
+            || ($rol === 'Técnico' && (int)$ticket['id_tecnico_asignado'] === (int)$id_usuario));
+?>
+<?php if ($puedePonerEspera): ?>
+<div class="modal fade" id="modalEspera" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="<?= base_url('/tickets/poner-en-espera') ?>" method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_ticket" value="<?= (int)$ticket['id_ticket'] ?>">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Poner el ticket en espera</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        El ticket seguirá <strong>En Proceso</strong> y su técnico actual no cambia. Solo se registra el motivo
+                        y el tiempo detenido; <strong>no se adjuntan archivos ni imágenes</strong>.
+                        Por defecto el SLA no se pausa; si la política del ticket lo define, el SLA se extiende al reanudar.
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold" for="id_motivo_espera">Motivo <span class="text-danger">*</span></label>
+                        <select class="form-select" id="id_motivo_espera" name="id_motivo" required>
+                            <option value="" selected disabled>Selecciona un motivo...</option>
+                            <?php foreach ($motivosEspera as $motivo): ?>
+                                <option value="<?= (int)$motivo['id_motivo'] ?>"><?= esc($motivo['nombre']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="mb-1">
+                        <label class="form-label small fw-semibold text-muted mb-1">Detalle (opcional)</label>
+                        <textarea class="form-control" name="detalle" rows="2" maxlength="255"
+                                  placeholder="Ej: se pidió al usuario confirmar el número de equipo afectado"></textarea>
+                        <div class="form-text">Máximo 255 caracteres. Es solo texto: no se adjuntan archivos.</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-info fw-bold text-dark">Poner en espera</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
 <!-- Modal Asignar Técnico (Administrador) -->
 <?php if ($rol === 'Administrador'): ?>
 <div class="modal fade" id="modalAsignar" tabindex="-1" aria-hidden="true">
