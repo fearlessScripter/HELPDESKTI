@@ -503,7 +503,8 @@ class ReporteModel
      * Tiempo que los tickets pasan en cada estado (ciclo de vida).
      *
      * Suma los segmentos abiertos y cerrados de `ticket_estado_historial`.
-     * Los segmentos abiertos cuentan hasta la hora actual.
+     * Los segmentos abiertos cuentan hasta la hora actual, salvo el estado
+     * final "Cerrado": ese segmento no acumula tiempo porque el ticket ya terminó.
      *
      * @return list<array{id_estado:int, nombre:string, tickets:int, segmentos:int, promedio:?int, total:int}>
      */
@@ -516,8 +517,8 @@ class ReporteModel
                 h.id_estado,
                 COUNT(DISTINCT h.id_ticket) AS tickets,
                 COUNT(*) AS segmentos,
-                AVG(TIMESTAMPDIFF(MINUTE, h.fecha_inicio, COALESCE(h.fecha_fin, {$ahora}))) AS promedio,
-                SUM(TIMESTAMPDIFF(MINUTE, h.fecha_inicio, COALESCE(h.fecha_fin, {$ahora}))) AS total
+                AVG(TIMESTAMPDIFF(MINUTE, h.fecha_inicio, COALESCE(h.fecha_fin, IF(h.id_estado = 4, h.fecha_inicio, {$ahora})))) AS promedio,
+                SUM(TIMESTAMPDIFF(MINUTE, h.fecha_inicio, COALESCE(h.fecha_fin, IF(h.id_estado = 4, h.fecha_inicio, {$ahora})))) AS total
             ", false)
             ->join('tickets t', 't.id_ticket = h.id_ticket')
             ->groupBy('h.id_estado');

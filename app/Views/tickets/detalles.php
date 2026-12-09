@@ -92,6 +92,9 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                             $esSolicitante = ($rol ?? '') === 'Solicitante';
                             $descripcionVisible = static function (string $texto) use ($esSolicitante): string {
                                 if (!$esSolicitante) return $texto;
+                                // La política de SLA y sus plazos son información interna:
+                                // el solicitante no debe verlos en la trazabilidad.
+                                $texto = preg_replace('/\s*Política de SLA:.*?\(respuesta \d+ min, resolución \d+ min\)\.?/u', '', $texto);
                                 $texto = preg_replace('/\s*\(N\d\)/u', '', $texto);
                                 $texto = preg_replace('/\bde N\d a N\d\b/u', 'a un nivel superior', $texto);
                                 $texto = preg_replace('/\bEscalamiento a N\d\b/u', 'Escalamiento', $texto);
@@ -314,20 +317,31 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                     <tbody>
                                         <?php foreach ($cicloEstados as $seg): ?>
                                         <?php
-                                            $finSeg  = !empty($seg['fecha_fin']) ? strtotime($seg['fecha_fin']) : time();
-                                            $minSeg  = max(0, intdiv($finSeg - strtotime($seg['fecha_inicio']), 60));
-                                            $idEst   = (int)$seg['id_estado'];
+                                            $idEst    = (int)$seg['id_estado'];
+                                            $abierto  = empty($seg['fecha_fin']);
+                                            // "Cerrado" es un estado final: no sigue acumulando tiempo.
+                                            $esFinal  = $idEst === 4 || ($seg['estado_nombre'] ?? '') === 'Cerrado';
+                                            $finSeg   = !$abierto
+                                                ? strtotime($seg['fecha_fin'])
+                                                : ($esFinal ? strtotime($seg['fecha_inicio']) : time());
+                                            $minSeg   = max(0, intdiv($finSeg - strtotime($seg['fecha_inicio']), 60));
                                             $claseEst = [1 => 'bg-danger', 2 => 'bg-warning text-dark', 3 => 'bg-success', 4 => 'bg-secondary'][$idEst] ?? 'bg-secondary';
                                         ?>
                                         <tr>
                                             <td><span class="badge <?= $claseEst ?>"><?= esc($seg['estado_nombre']) ?></span></td>
                                             <td class="small"><?= esc(fecha_hora($seg['fecha_inicio'])) ?></td>
                                             <td class="small">
-                                                <?= !empty($seg['fecha_fin'])
-                                                    ? esc(fecha_hora($seg['fecha_fin']))
-                                                    : '<span class="text-primary fw-semibold">En curso</span>' ?>
+                                                <?php if (!$abierto): ?>
+                                                    <?= esc(fecha_hora($seg['fecha_fin'])) ?>
+                                                <?php elseif ($esFinal): ?>
+                                                    <span class="text-muted fw-semibold">Final</span>
+                                                <?php else: ?>
+                                                    <span class="text-primary fw-semibold">En curso</span>
+                                                <?php endif; ?>
                                             </td>
-                                            <td class="text-end small text-nowrap"><?= formato_minutos($minSeg) ?></td>
+                                            <td class="text-end small text-nowrap">
+                                                <?= ($abierto && $esFinal) ? '—' : formato_minutos($minSeg) ?>
+                                            </td>
                                         </tr>
                                         <?php endforeach; ?>
                                     </tbody>
