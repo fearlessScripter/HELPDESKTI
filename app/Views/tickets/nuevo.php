@@ -44,8 +44,12 @@ $this->setVar('topbar', ['pageTitle' => 'Nuevo Ticket']);
 
                                 <div class="mb-3">
                                     <label class="form-label fw-bold" for="asunto">Asunto breve <span class="text-danger">*</span></label>
-                                    <input type="text" class="form-control" id="asunto" name="asunto" value="<?= esc(old('asunto', $asuntoPrellenado ?? '')) ?>" placeholder="Ej: No me enciende el computador o no tengo internet" required maxlength="200" aria-describedby="ayudaAsunto">
-                                    <div class="form-text" id="ayudaAsunto">Máximo 200 caracteres. Los detalles van en la descripción.</div>
+                                    <input type="text" class="form-control" id="asunto" name="asunto" value="<?= esc(old('asunto', $asuntoPrellenado ?? '')) ?>" placeholder="Ej: No me enciende el computador o no tengo internet" required minlength="30" maxlength="200" aria-describedby="ayudaAsunto ayudaAsuntoCorto">
+                                    <div class="form-text" id="ayudaAsunto">Entre 30 y 200 caracteres. Los detalles van en la descripción.</div>
+                                    <div class="invalid-feedback" id="avisoAsuntoCorto">
+                                        El asunto debe tener al menos 30 caracteres. Sé un poco más específico.
+                                    </div>
+                                    <div class="small text-muted mt-1" id="contadorAsunto" aria-live="polite"></div>
 
                                     <!-- Sugerencias de autoservicio (N0) mientras escribe el asunto -->
                                     <div id="sugerenciasKb" class="mt-2 d-none">
@@ -159,6 +163,59 @@ $this->setVar('topbar', ['pageTitle' => 'Nuevo Ticket']);
                 .catch(limpiar);
         }, 300);
     });
+})();
+
+// Asunto mínimo de 30 caracteres: aviso inmediato y validación del navegador.
+(function () {
+    var campo = document.getElementById('asunto');
+    var contador = document.getElementById('contadorAsunto');
+    if (!campo) return;
+
+    var MINIMO = 30;
+    var MAXIMO = 200;
+
+    function revisar() {
+        var largo = campo.value.trim().length;
+        var corto = largo > 0 && largo < MINIMO;
+
+        campo.classList.toggle('is-invalid', corto);
+        if (corto) {
+            campo.setCustomValidity('El asunto debe tener al menos ' + MINIMO + ' caracteres.');
+        } else {
+            campo.setCustomValidity('');
+        }
+
+        if (contador) {
+            if (largo === 0) {
+                contador.textContent = 'Mínimo ' + MINIMO + ' caracteres.';
+                contador.className = 'small text-muted mt-1';
+            } else if (corto) {
+                contador.textContent = 'Faltan ' + (MINIMO - largo) + ' caracteres para el mínimo.';
+                contador.className = 'small text-danger mt-1 fw-semibold';
+            } else {
+                contador.textContent = largo + ' de ' + MAXIMO + ' caracteres.';
+                contador.className = 'small text-success mt-1';
+            }
+        }
+    }
+
+    campo.addEventListener('input', revisar);
+    campo.addEventListener('blur', revisar);
+    revisar();
+
+    // Si el navegador no aplica minlength (o el valor viene precargado), el submit
+    // se detiene igualmente y se marca el campo.
+    var formulario = campo.form;
+    if (formulario) {
+        formulario.addEventListener('submit', function (e) {
+            revisar();
+            if (campo.value.trim().length < MINIMO) {
+                e.preventDefault();
+                campo.reportValidity();
+                campo.focus();
+            }
+        });
+    }
 })();
 </script>
 <?= $this->endSection() ?>

@@ -250,6 +250,12 @@ class Tickets extends BaseController
             return redirect()->back()->withInput();
         }
 
+        // Asunto demasiado corto: exige un mínimo de contexto para poder atender el caso.
+        if (mb_strlen($asunto) < 30) {
+            session()->setFlashdata('error', 'El asunto debe tener al menos 30 caracteres. Sé un poco más específico para que el equipo pueda ayudarte.');
+            return redirect()->back()->withInput();
+        }
+
         // 1. Calcular prioridad y resolver la política de SLA vigente.
         //    La política se elige por área + prioridad + fecha de creación, y se
         //    guarda su copia (snapshot) en el ticket. Editar o vencer la política
