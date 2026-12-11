@@ -12,17 +12,16 @@ use CodeIgniter\Database\BaseBuilder;
  * Definiciones:
  *  - SLA cumplido: el técnico registró la solución antes de fecha_vencimiento_sla.
  *    Un ticket sin solución y con el plazo vencido cuenta como incumplido.
- *  - OLA (acuerdo operativo interno): el administrador debe asignar el ticket dentro del
- *    OLA_PORCENTAJE % del tiempo de SLA de su prioridad (Urgente 24 h -> 6 h, Alta 2 días -> 12 h,
- *    Media 3 días -> 18 h, Baja 5 días -> 30 h).
+ *  - OLA (acuerdo operativo interno): cada visita a un nivel tiene su propio
+ *    plazo configurado en la política. Se evalúa cuando la visita se cierra y,
+ *    si sigue abierta, cuando su vencimiento efectivo ya pasó. Reasignar dentro
+ *    del mismo nivel no crea otra visita.
  *  - Escalados: tickets que subieron de nivel al menos una vez (ticket_asignaciones.tipo = 'escalamiento').
- *  - OLA por nivel: cada registro de asignación tiene su propio plazo (40/35/25 % del SLA
- *    según el nivel), con tope en el vencimiento del SLA del ticket.
+ *  - Vencimiento OLA efectivo: mínimo entre el OLA configurado y el SLA global.
+ *    Los visitas sin OLA configurado no se evalúan ni se inventan.
  */
 class ReporteModel
 {
-    public const OLA_PORCENTAJE = 25;
-
     protected $db;
     protected string $ahora;
 
@@ -55,10 +54,35 @@ class ReporteModel
         return $b;
     }
 
-    /** Minutos de OLA de la prioridad del ticket (expresión SQL). */
-    private function sqlMinutosOla(string $tablaPrioridades = 'p'): string
+    /**
+     * Aplica los filtros del reporte a una consulta sobre visitas OLA.
+     * El alias de la visita es `v` y la consulta debe unir `tickets t`.
+     */
+    private function aplicarFiltrosVisita(BaseBuilder $b, array $f): BaseBuilder
     {
-        return "({$tablaPrioridades}.tiempo_sla_minutos * " . self::OLA_PORCENTAJE . ' / 100)';
+        if (!empty($f['desde'])) {
+            $b->where('t.fecha_creacion >=', $f['desde'] . ' 00:00:00');
+        }
+        if (!empty($f['hasta'])) {
+            $b->where('t.fecha_creacion <=', $f['hasta'] . ' 23:59:59');
+        }
+        if (!empty($f['id_area'])) {
+            $b->where('t.id_area_afectada', $f['id_area']);
+        }
+        if (!empty($f['id_prioridad'])) {
+            $b->where('t.id_prioridad', $f['id_prioridad']);
+        }
+        if (!empty($f['id_tecnico'])) {
+            $idTecnico = (int)$f['id_tecnico'];
+            $b->where(
+                "EXISTS (SELECT 1 FROM ticket_asignaciones a
+                         WHERE a.id_visita = v.id_visita AND a.id_tecnico = {$idTecnico})",
+                null,
+                false
+            );
+        }
+
+        return $b;
     }
 
     /**
@@ -67,7 +91,6 @@ class ReporteModel
     public function resumen(array $f): array
     {
         $ahora = $this->db->escape($this->ahora);
-        $ola   = $this->sqlMinutosOla();
 
         $b = $this->db->table('tickets t')
             ->join('prioridades p', 'p.id_prioridad = t.id_prioridad', 'left')
@@ -82,16 +105,14 @@ class ReporteModel
                 SUM(t.fecha_resolucion IS NOT NULL AND t.fecha_resolucion <= t.fecha_vencimiento_sla) AS sla_cumplidos,
                 SUM(t.fecha_resolucion IS NOT NULL AND t.fecha_resolucion > t.fecha_vencimiento_sla) AS sla_resueltos_tarde,
                 SUM(t.fecha_resolucion IS NULL AND t.fecha_vencimiento_sla < {$ahora}) AS sla_vencidos_abiertos,
-                SUM(t.fecha_asignacion IS NOT NULL AND TIMESTAMPDIFF(MINUTE, t.fecha_creacion, t.fecha_asignacion) <= {$ola}) AS ola_cumplidos,
-                SUM(t.fecha_asignacion IS NOT NULL) AS asignados,
-                SUM(t.fecha_asignacion IS NULL AND TIMESTAMPDIFF(MINUTE, t.fecha_creacion, {$ahora}) > {$ola}) AS ola_sin_asignar_vencidos
+                SUM(t.fecha_asignacion IS NOT NULL) AS asignados
             ", false);
 
-        $r = $this->aplicarFiltros($b, $f)->get()->getRowArray() ?? [];
-        $r = array_map(static fn ($v) => $v === null ? null : (float)$v, $r);
+        $r   = $this->aplicarFiltros($b, $f)->get()->getRowArray() ?? [];
+        $r   = array_map(static fn ($v) => $v === null ? null : (float)$v, $r);
+        $ola = $this->resumenOla($f);
 
         $evaluadosSla = ($r['sla_cumplidos'] ?? 0) + ($r['sla_resueltos_tarde'] ?? 0) + ($r['sla_vencidos_abiertos'] ?? 0);
-        $olaEvaluados = ($r['asignados'] ?? 0) + ($r['ola_sin_asignar_vencidos'] ?? 0);
         $total        = (int)($r['total'] ?? 0);
 
         return [
@@ -106,12 +127,44 @@ class ReporteModel
             'sla_evaluados'      => (int)$evaluadosSla,
             'sla_cumplimiento'   => $evaluadosSla ? round(($r['sla_cumplidos'] / $evaluadosSla) * 100) : null,
             'sla_incumplidos'    => (int)(($r['sla_resueltos_tarde'] ?? 0) + ($r['sla_vencidos_abiertos'] ?? 0)),
-            // OLA: evaluados = ya asignados + los que siguen sin asignar pasado su plazo (igual criterio que la auditoría)
-            'ola_cumplimiento'   => $olaEvaluados ? round(($r['ola_cumplidos'] / $olaEvaluados) * 100) : null,
-            'ola_evaluados'      => (int)$olaEvaluados,
-            'ola_incumplidos'    => (int)($olaEvaluados - ($r['ola_cumplidos'] ?? 0)),
+            'ola_cumplimiento'   => $ola['porcentaje'],
+            'ola_evaluados'      => $ola['evaluados'],
+            'ola_incumplidos'    => $ola['incumplidos'],
+            'ola_sin_configurar'=> $ola['sin_configurar'],
             'asignados'          => (int)$r['asignados'],
             'escalados'          => $this->escalados($f),
+        ];
+    }
+
+    /**
+     * Resumen de cumplimiento OLA a nivel de visitas.
+     *
+     * @return array{evaluados:int, cumplidos:int, incumplidos:int, porcentaje:?int, sin_configurar:int}
+     */
+    public function resumenOla(array $f): array
+    {
+        $ahora = $this->db->escape($this->ahora);
+
+        $b = $this->db->table('ticket_nivel_visitas v')
+            ->select("
+                SUM(v.minutos_ola IS NOT NULL AND v.fecha_vencimiento_ola IS NOT NULL
+                    AND (v.fecha_fin IS NOT NULL OR v.fecha_vencimiento_ola < {$ahora})) AS evaluados,
+                SUM(v.minutos_ola IS NOT NULL AND v.fecha_fin IS NOT NULL
+                    AND v.fecha_fin <= v.fecha_vencimiento_ola) AS cumplidos,
+                SUM(v.minutos_ola IS NULL) AS sin_configurar
+            ", false)
+            ->join('tickets t', 't.id_ticket = v.id_ticket');
+
+        $r = $this->aplicarFiltrosVisita($b, $f)->get()->getRowArray() ?? [];
+        $evaluados = (int)($r['evaluados'] ?? 0);
+        $cumplidos = (int)($r['cumplidos'] ?? 0);
+
+        return [
+            'evaluados'      => $evaluados,
+            'cumplidos'      => $cumplidos,
+            'incumplidos'    => max(0, $evaluados - $cumplidos),
+            'porcentaje'     => $evaluados ? (int)round($cumplidos / $evaluados * 100) : null,
+            'sin_configurar' => (int)($r['sin_configurar'] ?? 0),
         ];
     }
 
@@ -168,90 +221,46 @@ class ReporteModel
     }
 
     /**
-     * Cumplimiento del OLA por nivel, medido en cada registro de asignación.
+     * Cumplimiento del OLA por nivel, medido en visitas OLA.
      *
-     * Se evalúan las asignaciones cerradas y las abiertas cuyo plazo ya venció.
+     * Se evalúan las visitas cerradas y las abiertas cuyo vencimiento efectivo
+     * ya pasó. Las visitas sin OLA configurado se informan aparte y no se
+     * incluyen en el porcentaje, porque no existe un compromiso aprobado.
      *
-     * @return list<array{nivel:int, evaluados:int, cumplidos:int, porcentaje:?int, porcentaje_ola:int}>
+     * @return list<array{nivel:int, evaluados:int, cumplidos:int, porcentaje:?int, sin_configurar:int}>
      */
     public function olaPorNivel(array $f): array
     {
-        $config = config(\Config\Enrutamiento::class);
-        $ahora  = time();
+        $ahora = $this->db->escape($this->ahora);
 
-        $b = $this->db->table('ticket_asignaciones a')
-            ->select('a.nivel, a.fecha_inicio, a.fecha_fin, t.fecha_vencimiento_sla,
-                      p.tiempo_sla_minutos, t.id_area_afectada, t.id_prioridad, t.fecha_creacion')
-            ->join('tickets t', 't.id_ticket = a.id_ticket')
-            ->join('prioridades p', 'p.id_prioridad = t.id_prioridad', 'left');
-
-        if (!empty($f['desde'])) {
-            $b->where('t.fecha_creacion >=', $f['desde'] . ' 00:00:00');
-        }
-        if (!empty($f['hasta'])) {
-            $b->where('t.fecha_creacion <=', $f['hasta'] . ' 23:59:59');
-        }
-        if (!empty($f['id_area'])) {
-            $b->where('t.id_area_afectada', $f['id_area']);
-        }
-        if (!empty($f['id_tecnico'])) {
-            $b->where('a.id_tecnico', $f['id_tecnico']);
-        }
-        if (!empty($f['id_prioridad'])) {
-            $b->where('t.id_prioridad', $f['id_prioridad']);
-        }
+        $b = $this->db->table('ticket_nivel_visitas v')
+            ->select("
+                v.nivel,
+                SUM(v.minutos_ola IS NOT NULL AND v.fecha_vencimiento_ola IS NOT NULL
+                    AND (v.fecha_fin IS NOT NULL OR v.fecha_vencimiento_ola < {$ahora})) AS evaluados,
+                SUM(v.minutos_ola IS NOT NULL AND v.fecha_fin IS NOT NULL
+                    AND v.fecha_fin <= v.fecha_vencimiento_ola) AS cumplidos,
+                SUM(v.minutos_ola IS NULL) AS sin_configurar
+            ", false)
+            ->join('tickets t', 't.id_ticket = v.id_ticket')
+            ->groupBy('v.nivel');
 
         $acumulado = [];
-        foreach ($b->get()->getResultArray() as $fila) {
-            $nivel = (int)$fila['nivel'];
-            $pct   = (int)$config->porcentajeOla($nivel);
-            $sla   = (int)($fila['tiempo_sla_minutos'] ?? 0);
-            if ($pct <= 0 || $sla <= 0 || empty($fila['fecha_inicio'])) {
-                continue;
-            }
-
-            $inicio = strtotime($fila['fecha_inicio']);
-            if ($inicio === false) {
-                continue;
-            }
-
-            $limite = $inicio + (int)round($sla * 60 * $pct / 100);
-            if (!empty($fila['fecha_vencimiento_sla'])) {
-                $finSla = strtotime($fila['fecha_vencimiento_sla']);
-                if ($finSla !== false && $finSla < $limite) {
-                    $limite = $finSla;
-                }
-            }
-
-            if (!empty($fila['fecha_fin'])) {
-                $fin        = strtotime($fila['fecha_fin']);
-                $evaluado   = true;
-                $cumplido   = $fin !== false && $fin <= $limite;
-            } elseif ($ahora > $limite) {
-                $evaluado   = true;
-                $cumplido   = false;
-            } else {
-                continue; // asignación vigente y aún dentro de plazo
-            }
-
-            if (!$evaluado) {
-                continue;
-            }
-
-            $acumulado[$nivel]['evaluados'] = ($acumulado[$nivel]['evaluados'] ?? 0) + 1;
-            $acumulado[$nivel]['cumplidos'] = ($acumulado[$nivel]['cumplidos'] ?? 0) + ($cumplido ? 1 : 0);
+        foreach ($this->aplicarFiltrosVisita($b, $f)->get()->getResultArray() as $fila) {
+            $acumulado[(int)$fila['nivel']] = $fila;
         }
 
         $filas = [];
         foreach ([1, 2, 3] as $n) {
-            $ev = (int)($acumulado[$n]['evaluados'] ?? 0);
-            $cu = (int)($acumulado[$n]['cumplidos'] ?? 0);
+            $d  = $acumulado[$n] ?? null;
+            $ev = (int)($d['evaluados'] ?? 0);
+            $cu = (int)($d['cumplidos'] ?? 0);
             $filas[] = [
                 'nivel'          => $n,
                 'evaluados'      => $ev,
                 'cumplidos'      => $cu,
                 'porcentaje'     => $ev ? (int)round($cu / $ev * 100) : null,
-                'porcentaje_ola' => (int)$config->porcentajeOla($n),
+                'sin_configurar' => (int)($d['sin_configurar'] ?? 0),
             ];
         }
 
@@ -449,32 +458,41 @@ class ReporteModel
     public function sqlIncumplimiento(): string
     {
         $ahora = $this->db->escape($this->ahora);
-        $ola   = $this->sqlMinutosOla('prioridades');
 
         return "(
             (tickets.fecha_resolucion IS NOT NULL AND tickets.fecha_resolucion > tickets.fecha_vencimiento_sla)
             OR (tickets.fecha_resolucion IS NULL AND tickets.fecha_vencimiento_sla < {$ahora})
-            OR (tickets.fecha_asignacion IS NOT NULL AND TIMESTAMPDIFF(MINUTE, tickets.fecha_creacion, tickets.fecha_asignacion) > {$ola})
-            OR (tickets.fecha_asignacion IS NULL AND TIMESTAMPDIFF(MINUTE, tickets.fecha_creacion, {$ahora}) > {$ola})
+            OR EXISTS (
+                SELECT 1
+                FROM ticket_nivel_visitas v
+                WHERE v.id_ticket = tickets.id_ticket
+                  AND v.minutos_ola IS NOT NULL
+                  AND v.fecha_vencimiento_ola IS NOT NULL
+                  AND (
+                      (v.fecha_fin IS NOT NULL AND v.fecha_fin > v.fecha_vencimiento_ola)
+                      OR (v.fecha_fin IS NULL AND v.fecha_vencimiento_ola < {$ahora})
+                  )
+            )
         )";
     }
 
     /**
-     * Detalle de incumplimientos de un ticket: lista de ['tipo' => 'SLA'|'OLA', 'detalle', 'minutos'].
+     * Detalle de incumplimientos de un ticket:
+     * lista de ['tipo' => 'SLA'|'OLA', 'detalle', 'minutos'].
+     *
+     * Las brechas OLA se calculan por visita de nivel. Las visitas históricas
+     * sin OLA configurado no generan una brecha inventada.
      */
     public static function brechas(array $t): array
     {
-        $ahora    = time();
-        $creado   = strtotime($t['fecha_creacion']);
-        $minSla   = (int)($t['sla_minutos'] ?? 0);
-        $minOla   = (int)floor($minSla * self::OLA_PORCENTAJE / 100);
-        $brechas  = [];
+        $ahora   = time();
+        $brechas = [];
 
         // SLA: resolución tardía o vencido sin resolver
         if (!empty($t['fecha_vencimiento_sla'])) {
-            $vence = strtotime($t['fecha_vencimiento_sla']);
-            $fin   = !empty($t['fecha_resolucion']) ? strtotime($t['fecha_resolucion']) : $ahora;
-            if ($fin > $vence) {
+            $vence = strtotime((string)$t['fecha_vencimiento_sla']);
+            $fin   = !empty($t['fecha_resolucion']) ? strtotime((string)$t['fecha_resolucion']) : $ahora;
+            if ($vence !== false && $fin !== false && $fin > $vence) {
                 $brechas[] = [
                     'tipo'    => 'SLA',
                     'detalle' => !empty($t['fecha_resolucion']) ? 'Resuelto fuera de plazo' : 'Vencido sin resolver',
@@ -483,20 +501,72 @@ class ReporteModel
             }
         }
 
-        // OLA: asignación tardía (o sigue sin asignar pasado el plazo)
-        if ($minOla > 0) {
-            $asignado = !empty($t['fecha_asignacion']) ? strtotime($t['fecha_asignacion']) : $ahora;
-            $limite   = $creado + $minOla * 60;
-            if ($asignado > $limite) {
-                $brechas[] = [
-                    'tipo'    => 'OLA',
-                    'detalle' => !empty($t['fecha_asignacion']) ? 'Asignado fuera de plazo' : 'Sin asignar fuera de plazo',
-                    'minutos' => intdiv($asignado - $limite, 60),
-                ];
+        // OLA: cada visita tiene su propio vencimiento efectivo.
+        foreach (($t['visitas'] ?? []) as $visita) {
+            if (empty($visita['fecha_vencimiento_ola']) || ($visita['minutos_ola'] ?? null) === null) {
+                continue;
             }
+
+            $vence = strtotime((string)$visita['fecha_vencimiento_ola']);
+            $fin   = !empty($visita['fecha_fin']) ? strtotime((string)$visita['fecha_fin']) : $ahora;
+            if ($vence === false || $fin === false || $fin <= $vence) {
+                continue;
+            }
+
+            $tope = !empty($visita['fecha_vencimiento_ola_teorica'])
+                && $visita['fecha_vencimiento_ola_teorica'] !== $visita['fecha_vencimiento_ola']
+                ? ' (limitada por el SLA global)'
+                : '';
+            $estado = !empty($visita['fecha_fin']) ? 'Visita cerrada fuera de plazo' : 'Visita abierta fuera de plazo';
+
+            $brechas[] = [
+                'tipo'    => 'OLA',
+                'detalle' => 'N' . (int)$visita['nivel'] . ': ' . $estado . $tope,
+                'minutos' => intdiv($fin - $vence, 60),
+            ];
         }
 
         return $brechas;
+    }
+
+    /**
+     * Adjunta las visitas OLA a una lista de tickets (para la auditoría).
+     *
+     * @param list<array> $tickets
+     * @return list<array>
+     */
+    public function conVisitas(array $tickets): array
+    {
+        $ids = [];
+        foreach ($tickets as $ticket) {
+            if (!empty($ticket['id_ticket'])) {
+                $ids[] = (int)$ticket['id_ticket'];
+            }
+        }
+
+        $ids = array_values(array_unique($ids));
+        if ($ids === []) {
+            return $tickets;
+        }
+
+        $filas = $this->db->table('ticket_nivel_visitas')
+            ->whereIn('id_ticket', $ids)
+            ->orderBy('id_ticket', 'ASC')
+            ->orderBy('fecha_inicio', 'ASC')
+            ->orderBy('id_visita', 'ASC')
+            ->get()->getResultArray();
+
+        $porTicket = [];
+        foreach ($filas as $fila) {
+            $porTicket[(int)$fila['id_ticket']][] = $fila;
+        }
+
+        foreach ($tickets as &$ticket) {
+            $ticket['visitas'] = $porTicket[(int)($ticket['id_ticket'] ?? 0)] ?? [];
+        }
+        unset($ticket);
+
+        return $tickets;
     }
 
     /**
@@ -710,34 +780,28 @@ class ReporteModel
     }
 
     /**
-     * Tiempo que el ticket permaneció en cada nivel de soporte, medido en los
-     * registros de asignación (incluye los que siguen abiertos hasta ahora).
+     * Tiempo que el ticket permaneció en cada nivel de soporte, medido en las
+     * visitas OLA (incluye las que siguen abiertas hasta ahora).
      *
-     * @return list<array{nivel:int, tickets:int, asignaciones:int, promedio:?int, total:int}>
+     * @return list<array{nivel:int, tickets:int, visitas:int, promedio:?int, total:int}>
      */
     public function tiempoPorNivel(array $f): array
     {
         $ahora = $this->db->escape($this->ahora);
 
-        $b = $this->db->table('ticket_asignaciones a')
+        $b = $this->db->table('ticket_nivel_visitas v')
             ->select("
-                a.nivel,
-                COUNT(DISTINCT a.id_ticket) AS tickets,
-                COUNT(*) AS asignaciones,
-                AVG(TIMESTAMPDIFF(MINUTE, a.fecha_inicio, COALESCE(a.fecha_fin, {$ahora}))) AS promedio,
-                SUM(TIMESTAMPDIFF(MINUTE, a.fecha_inicio, COALESCE(a.fecha_fin, {$ahora}))) AS total
+                v.nivel,
+                COUNT(DISTINCT v.id_ticket) AS tickets,
+                COUNT(*) AS visitas,
+                AVG(TIMESTAMPDIFF(MINUTE, v.fecha_inicio, COALESCE(v.fecha_fin, {$ahora}))) AS promedio,
+                SUM(TIMESTAMPDIFF(MINUTE, v.fecha_inicio, COALESCE(v.fecha_fin, {$ahora}))) AS total
             ", false)
-            ->join('tickets t', 't.id_ticket = a.id_ticket')
-            ->groupBy('a.nivel');
-
-        if (!empty($f['desde']))        $b->where('t.fecha_creacion >=', $f['desde'] . ' 00:00:00');
-        if (!empty($f['hasta']))        $b->where('t.fecha_creacion <=', $f['hasta'] . ' 23:59:59');
-        if (!empty($f['id_area']))      $b->where('t.id_area_afectada', $f['id_area']);
-        if (!empty($f['id_tecnico']))   $b->where('a.id_tecnico', $f['id_tecnico']);
-        if (!empty($f['id_prioridad'])) $b->where('t.id_prioridad', $f['id_prioridad']);
+            ->join('tickets t', 't.id_ticket = v.id_ticket')
+            ->groupBy('v.nivel');
 
         $datos = [];
-        foreach ($b->get()->getResultArray() as $fila) {
+        foreach ($this->aplicarFiltrosVisita($b, $f)->get()->getResultArray() as $fila) {
             $datos[(int)$fila['nivel']] = $fila;
         }
 
@@ -745,11 +809,11 @@ class ReporteModel
         foreach ([1, 2, 3] as $nivel) {
             $d = $datos[$nivel] ?? null;
             $filas[] = [
-                'nivel'        => $nivel,
-                'tickets'      => (int)($d['tickets'] ?? 0),
-                'asignaciones' => (int)($d['asignaciones'] ?? 0),
-                'promedio'     => isset($d['promedio']) && $d['promedio'] !== null ? (int)round((float)$d['promedio']) : null,
-                'total'        => isset($d['total']) && $d['total'] !== null ? (int)round((float)$d['total']) : 0,
+                'nivel'    => $nivel,
+                'tickets'  => (int)($d['tickets'] ?? 0),
+                'visitas'  => (int)($d['visitas'] ?? 0),
+                'promedio' => isset($d['promedio']) && $d['promedio'] !== null ? (int)round((float)$d['promedio']) : null,
+                'total'    => isset($d['total']) && $d['total'] !== null ? (int)round((float)$d['total']) : 0,
             ];
         }
 

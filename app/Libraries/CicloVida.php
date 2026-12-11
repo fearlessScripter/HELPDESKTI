@@ -14,9 +14,8 @@ use App\Models\TicketEstadoHistorialModel;
  *  - No se agrega un estado principal "En Espera": la espera es un subregistro
  *    de "En Proceso" para no romper filtros, capacidad, asignación ni reportes.
  *  - Cada transición de estado cierra el segmento abierto y abre el nuevo.
- *  - Al cerrar una espera se calculan sus minutos. Si la política del ticket
- *    tiene `pausar_en_espera = 1`, se extienden los plazos de SLA por esos
- *    minutos (resolución y, si aún no hubo asignación, respuesta).
+ *  - Al cerrar una espera se calculan sus minutos solo para trazabilidad
+ *    operativa. La pausa NO detiene ni extiende el SLA global ni el OLA.
  *  - Los métodos usan la conexión compartida, por lo que pueden ejecutarse
  *    dentro de la transacción del asignador sin abrir una segunda transacción.
  */
@@ -27,7 +26,6 @@ class CicloVida
     private TicketEsperaModel $esperas;
     private MotivoEsperaModel $motivos;
     private HistorialTicketModel $historialAcciones;
-    private PoliticasSla $politicas;
 
     public function __construct()
     {
@@ -36,7 +34,6 @@ class CicloVida
         $this->esperas           = new TicketEsperaModel();
         $this->motivos           = new MotivoEsperaModel();
         $this->historialAcciones = new HistorialTicketModel();
-        $this->politicas         = new PoliticasSla();
     }
 
     /**
@@ -127,7 +124,7 @@ class CicloVida
     }
 
     /**
-     * Cierra una espera y aplica la pausa del SLA si la política lo define.
+     * Cierra una espera. La pausa es solo operativa: no extiende SLA ni OLA.
      *
      * @return array{ok:bool, mensaje:string, minutos:int, aplicado_sla:bool}
      */
@@ -150,22 +147,20 @@ class CicloVida
         $fin     = strtotime($fecha);
         $minutos = ($inicio !== false && $fin !== false) ? max(0, (int)round(($fin - $inicio) / 60)) : 0;
 
-        $aplicado = $this->extenderSlaPorEspera($idTicket, $minutos);
-
         $this->db->table('ticket_esperas')
             ->where('id_espera', (int)$espera['id_espera'])
             ->update([
                 'fecha_fin'      => $fecha,
                 'minutos'        => $minutos,
                 'id_usuario_fin' => $idUsuario,
-                'aplicado_sla'   => $aplicado ? 1 : 0,
+                'aplicado_sla'   => 0,
             ]);
 
         return [
             'ok'           => true,
             'mensaje'      => 'Ticket reanudado.',
             'minutos'      => $minutos,
-            'aplicado_sla' => $aplicado,
+            'aplicado_sla' => false,
         ];
     }
 
@@ -196,47 +191,12 @@ class CicloVida
     }
 
     /**
-     * Extiende los plazos del ticket por los minutos de espera, si su política
-     * pausa en espera. Devuelve true si realmente se extendió el SLA.
+     * Compatibilidad: la pausa ya no extiende el SLA. Se deja el método como
+     * no-op explícito para que ninguna llamada antigua reactive la extensión.
      */
     public function extenderSlaPorEspera(int $idTicket, int $minutos): bool
     {
-        if ($minutos <= 0) {
-            return false;
-        }
-
-        $ticket = $this->db->table('tickets')
-            ->select('id_ticket, id_sla_politica, fecha_vencimiento_sla, fecha_limite_respuesta, fecha_asignacion')
-            ->where('id_ticket', $idTicket)
-            ->get()->getRowArray();
-
-        if ($ticket === null || empty($ticket['fecha_vencimiento_sla'])) {
-            return false;
-        }
-
-        if (!$this->politicas->pausaEnEspera(isset($ticket['id_sla_politica']) ? (int)$ticket['id_sla_politica'] : null)) {
-            return false;
-        }
-
-        $minutos = (int)$minutos;
-        $this->db->query(
-            'UPDATE tickets
-             SET fecha_vencimiento_sla = DATE_ADD(fecha_vencimiento_sla, INTERVAL ' . $minutos . ' MINUTE)
-             WHERE id_ticket = ?',
-            [$idTicket]
-        );
-
-        // La primera respuesta aún no ocurrió: su plazo también se pausa.
-        if (empty($ticket['fecha_asignacion']) && !empty($ticket['fecha_limite_respuesta'])) {
-            $this->db->query(
-                'UPDATE tickets
-                 SET fecha_limite_respuesta = DATE_ADD(fecha_limite_respuesta, INTERVAL ' . $minutos . ' MINUTE)
-                 WHERE id_ticket = ?',
-                [$idTicket]
-            );
-        }
-
-        return true;
+        return false;
     }
 
     public function esperaAbierta(int $idTicket): ?array

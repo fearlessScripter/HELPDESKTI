@@ -14,10 +14,14 @@ use App\Models\TicketAsignacionModel;
 use App\Models\TicketProveedorModel;
 use App\Models\MotivoEsperaModel;
 use App\Models\TicketPausaSolicitudModel;
+use App\Models\ConfiguracionModel;
 use App\Libraries\Notificador;
 use App\Libraries\AsignadorTickets;
 use App\Libraries\CicloVida;
+use App\Libraries\OlaVisitas;
 use App\Libraries\PoliticasSla;
+use Config\Enrutamiento;
+use Config\Notificaciones;
 
 class Tickets extends BaseController
 {
@@ -34,10 +38,42 @@ class Tickets extends BaseController
     protected MotivoEsperaModel $motivoEsperaModel;
     protected TicketPausaSolicitudModel $pausaSolicitudModel;
     protected CicloVida $cicloVida;
+    protected OlaVisitas $olaVisitas;
     protected PoliticasSla $politicasSla;
 
     /** Longitud máxima del motivo en asignaciones y escalamientos (nivel y proveedor). */
     private const MAX_MOTIVO = 255;
+
+    /**
+     * Umbrales de aviso que se guardan como snapshot en el ticket.
+     *
+     * @return array{sla:int, ola:int}
+     */
+    private function umbralesAviso(): array
+    {
+        $configuracion = new ConfiguracionModel();
+        $sla = $configuracion->entero('sla.aviso_porcentaje', (int)config(Notificaciones::class)->slaPorcentajeAviso);
+        $ola = (int)config(Enrutamiento::class)->olaAvisoPorcentaje;
+
+        return [
+            'sla' => max(1, min(99, $sla)),
+            'ola' => max(1, min(99, $ola)),
+        ];
+    }
+
+    /**
+     * Texto breve con el OLA configurado por nivel para el historial.
+     */
+    private function textoOlaPolitica(array $politica): string
+    {
+        $partes = [];
+        foreach ([1 => 'N1', 2 => 'N2', 3 => 'N3'] as $nivel => $etiqueta) {
+            $minutos = $politica['ola_minutos_n' . $nivel] ?? null;
+            $partes[] = $etiqueta . ': ' . ($minutos !== null ? $minutos . ' min' : 'pendiente');
+        }
+
+        return implode(', ', $partes);
+    }
 
     public function __construct()
     {
@@ -54,6 +90,7 @@ class Tickets extends BaseController
         $this->motivoEsperaModel = new MotivoEsperaModel();
         $this->pausaSolicitudModel = new TicketPausaSolicitudModel();
         $this->cicloVida         = new CicloVida();
+        $this->olaVisitas        = new OlaVisitas($this->ticketModel);
         $this->politicasSla      = new PoliticasSla();
     }
 
@@ -274,8 +311,10 @@ class Tickets extends BaseController
 
         $fechaVencimientoSla = date('Y-m-d H:i:s', $ahora + $minutosSla * 60);
         $fechaLimiteRespuesta = date('Y-m-d H:i:s', $ahora + $minutosRespuesta * 60);
+        $umbrales = $this->umbralesAviso();
 
-        // 2-3. Insertar ticket con su código correlativo (TK-xxxx), seguro ante creaciones simultáneas
+        // 2-3. Insertar ticket con su código correlativo (TK-xxxx), seguro ante creaciones simultáneas.
+        //      El snapshot conserva los minutos de SLA/OLA y los umbrales aplicados.
         try {
             $creado = $this->ticketModel->crearConCodigo([
                 'token_envio'           => $token,
@@ -297,6 +336,13 @@ class Tickets extends BaseController
                 'fecha_cierre'          => null,
                 'fecha_vencimiento_sla' => $fechaVencimientoSla,
                 'fecha_limite_respuesta'=> $fechaLimiteRespuesta,
+                'sla_minutos_respuesta' => $minutosRespuesta,
+                'sla_minutos_resolucion'=> $minutosSla,
+                'ola_minutos_n1'        => $politica['ola_minutos_n1'] ?? null,
+                'ola_minutos_n2'        => $politica['ola_minutos_n2'] ?? null,
+                'ola_minutos_n3'        => $politica['ola_minutos_n3'] ?? null,
+                'sla_aviso_porcentaje'  => $umbrales['sla'],
+                'ola_aviso_porcentaje'  => $umbrales['ola'],
             ]);
         } catch (\Throwable $e) {
             // dos envíos del mismo formulario llegaron a la vez: el índice único de token_envio
@@ -325,10 +371,25 @@ class Tickets extends BaseController
             'Ticket Creado',
             "Ticket creado con prioridad {$prioInfo['nombre']}. Estado inicial: Pendiente. "
                 . "Política de SLA: {$politica['politica_nombre']} "
-                . "(respuesta {$politica['minutos_respuesta']} min, resolución {$politica['minutos_resolucion']} min)."
+                . "(respuesta {$politica['minutos_respuesta']} min, resolución {$politica['minutos_resolucion']} min). "
+                . "El SLA global corre desde la creación y no se pausa. "
+                . "OLA por nivel: " . $this->textoOlaPolitica($politica) . '.'
         );
 
-        // 5. Notificar administradores
+        // 5. Abrir la visita OLA del nivel inicial. El OLA empieza al entrar al
+        //    nivel, aunque el ticket todavía no tenga técnico.
+        $visitaInicial = $this->olaVisitas->abrir(
+            $idTicket,
+            1,
+            $data['id_usuario'],
+            $now,
+            'Ingreso inicial a N1'
+        );
+        if ($visitaInicial === null) {
+            log_message('error', 'No se pudo abrir la visita OLA N1 del ticket ' . $idTicket . '.');
+        }
+
+        // 6. Notificar administradores
         $this->notificador->enviarAAdministradores(
             "Nuevo ticket #{$codigo} en cola pendiente: {$asunto}",
             'alerta',
@@ -447,6 +508,15 @@ class Tickets extends BaseController
                 ->orderBy('ticket_asignaciones.fecha_inicio', 'ASC')
                 ->orderBy('ticket_asignaciones.id_asignacion', 'ASC')
                 ->findAll();
+        }
+
+        // Visitas OLA por nivel: el técnico y el administrador ven el reloj
+        // interno; el solicitante no ve información operativa interna.
+        $data['visitasNivel'] = [];
+        $data['visitaOlaActual'] = null;
+        if (in_array($data['rol'], ['Administrador', 'Técnico'], true)) {
+            $data['visitasNivel'] = $this->olaVisitas->porTicket((int)$ticket['id_ticket']);
+            $data['visitaOlaActual'] = $this->olaVisitas->abierta((int)$ticket['id_ticket']);
         }
 
         $data['proveedores'] = [];
@@ -716,6 +786,16 @@ class Tickets extends BaseController
 
         $nuevoNivel = $nivel + 1;
         $etiquetaRol = $data['rol'] === 'Administrador' ? 'el administrador' : 'el técnico';
+        $now = date('Y-m-d H:i:s');
+
+        // La visita del nivel anterior termina al escalar. Aunque no haya técnico
+        // en el nivel destino, la nueva visita se abre igual y empieza a correr.
+        $this->olaVisitas->cerrar(
+            $idTicket,
+            $data['id_usuario'],
+            "Escalamiento de N{$nivel} a N{$nuevoNivel}",
+            $now
+        );
 
         // Sube el nivel del ticket (el único cambio de nivel permitido)
         $this->ticketModel->update($idTicket, ['nivel_actual' => $nuevoNivel]);
@@ -727,6 +807,17 @@ class Tickets extends BaseController
             "Escalado de N{$nivel} a N{$nuevoNivel} por {$etiquetaRol} {$data['nombre']}."
                 . ($motivo !== '' ? " Motivo: {$motivo}" : '')
         );
+
+        $visitaNueva = $this->olaVisitas->abrir(
+            $idTicket,
+            $nuevoNivel,
+            $data['id_usuario'],
+            $now,
+            "Escalamiento desde N{$nivel}"
+        );
+        if ($visitaNueva === null) {
+            log_message('error', 'No se pudo abrir la visita OLA N' . $nuevoNivel . ' del ticket ' . $idTicket . '.');
+        }
 
         // Asignación automática en el nuevo nivel
         $resultado = $this->asignador->asignarAutomatico(
@@ -751,8 +842,23 @@ class Tickets extends BaseController
             );
             session()->setFlashdata('success', "Ticket escalado a N{$nuevoNivel}. No hay técnicos disponibles en ese nivel: quedó Pendiente y se avisó a los administradores.");
         } else {
-            // Revertir el nivel si la asignación falló por un error real
+            // Revertir el nivel si la asignación falló por un error real. La
+            // visita del nivel destino se cierra y, al volver al nivel anterior,
+            // se abre una visita nueva (no se reutiliza la anterior).
+            $this->olaVisitas->cerrar(
+                $idTicket,
+                $data['id_usuario'],
+                "Reversión de escalamiento a N{$nuevoNivel} por error de asignación",
+                $now
+            );
             $this->ticketModel->update($idTicket, ['nivel_actual' => $nivel]);
+            $this->olaVisitas->abrir(
+                $idTicket,
+                $nivel,
+                $data['id_usuario'],
+                $now,
+                'Reversión de escalamiento al nivel anterior'
+            );
             session()->setFlashdata('error', $resultado['mensaje']);
         }
 
@@ -835,10 +941,10 @@ class Tickets extends BaseController
         ]);
         $idCasoProveedor = (int)$this->proveedorModel->insertID();
 
-        // La espera del proveedor es un subregistro de "En Proceso". Si la
-        // política del ticket pausa en espera, al cerrar el caso se extiende el SLA.
-        // Si la espera no puede abrirse, se revierte el caso para no dejar un N4
-        // abierto sin pausa ni trazabilidad.
+        // La espera del proveedor es un subregistro de "En Proceso" y solo
+        // aporta trazabilidad operativa. El SLA global y la visita OLA siguen
+        // corriendo. Si la espera no puede abrirse, se revierte el caso para no
+        // dejar un N4 abierto sin trazabilidad.
         $idMotivoProveedor = $this->motivoEsperaModel->idProveedor();
         $espera = $idMotivoProveedor !== null
             ? $this->cicloVida->ponerEnEspera(
@@ -865,7 +971,7 @@ class Tickets extends BaseController
             'Escalado a Proveedor',
             "Caso N4 con {$proveedor} (caso {$numeroCaso}) registrado por {$etiquetaRol} {$data['nombre']}. "
                 . "Motivo: {$motivo}. El nivel y el técnico dueño no cambian. "
-                . "El ticket queda en espera del proveedor (el SLA se pausa si la política lo define)."
+                . "El ticket queda en espera del proveedor como control operativo; el SLA global y la visita OLA siguen corriendo."
         );
 
         if ($data['rol'] === 'Administrador') {
@@ -883,7 +989,7 @@ class Tickets extends BaseController
             );
         }
 
-        session()->setFlashdata('success', 'Caso con el proveedor registrado. El ticket sigue en N3 con el mismo técnico y SLA.');
+        session()->setFlashdata('success', 'Caso con el proveedor registrado. El ticket sigue en N3 con el mismo técnico; el SLA y el OLA no se pausan.');
         return redirect()->to('/tickets/detalles/' . $idTicket);
     }
 
@@ -937,8 +1043,8 @@ class Tickets extends BaseController
             'id_usuario_cierre'  => $data['id_usuario'],
         ]);
 
-        // Cierra la espera del proveedor. Si la política del ticket pausa en
-        // espera, el SLA se extiende por los minutos que duró el caso.
+        // Cierra la espera del proveedor. Solo se registran los minutos para
+        // trazabilidad operativa: el SLA y el OLA no se pausan ni se extienden.
         $idEspera = (int)($caso['id_espera'] ?? 0);
         $espera   = $this->cicloVida->reanudar(
             (int)$caso['id_ticket'],
@@ -950,8 +1056,8 @@ class Tickets extends BaseController
         $etiquetaRol = $data['rol'] === 'Administrador' ? 'el administrador' : 'el técnico';
         $textoEspera = '';
         if ($espera['ok']) {
-            $textoEspera = ' Espera del proveedor: ' . formato_minutos($espera['minutos']) . '.'
-                . ($espera['aplicado_sla'] ? ' SLA extendido por la espera.' : ' El SLA no se pausó.');
+            $textoEspera = ' Espera del proveedor: ' . formato_minutos($espera['minutos'])
+                . '. El SLA y el OLA siguieron corriendo.';
         }
 
         $this->historialModel->registrarAccion(
@@ -1131,7 +1237,8 @@ class Tickets extends BaseController
                 'Pausa Solicitada',
                 "El técnico {$data['nombre']} solicitó pausar el ticket por «{$motivo['nombre']}»."
                     . ($detalle !== '' ? " Detalle: {$detalle}." : '')
-                    . ' Queda a la espera de la aprobación del administrador.'
+                    . ' Queda a la espera de la aprobación del administrador. '
+                    . 'La pausa es un control operativo: no detiene el SLA global ni el OLA.'
             );
             if (!$registrada) {
                 throw new \RuntimeException('No se pudo registrar la solicitud en el historial.');
@@ -1236,7 +1343,8 @@ class Tickets extends BaseController
                 $data['id_usuario'],
                 'Pausa Aprobada',
                 "El administrador {$data['nombre']} aprobó la pausa solicitada por el técnico. "
-                    . "El ticket quedó en espera por «{$nombreMotivo}» y el estado principal sigue siendo En Proceso."
+                    . "El ticket quedó en espera por «{$nombreMotivo}» y el estado principal sigue siendo En Proceso. "
+                    . 'La pausa es operativa: el SLA global y la visita OLA siguen corriendo.'
             );
             if (!$registrada) {
                 throw new \RuntimeException('No se pudo registrar la aprobación en el historial.');
@@ -1367,8 +1475,8 @@ class Tickets extends BaseController
     }
 
     /**
-     * Reanuda el ticket: cierra la espera abierta y, si la política lo define,
-     * extiende el SLA por los minutos que estuvo detenido.
+     * Reanuda el ticket: cierra la espera abierta solo para trazabilidad
+     * operativa. El SLA global y el OLA no se pausan ni se extienden.
      */
     public function reanudar()
     {
@@ -1398,7 +1506,7 @@ class Tickets extends BaseController
         }
 
         // La espera de un caso con proveedor se cierra desde el cierre del caso,
-        // no manualmente: así el SLA y el caso N4 se mantienen sincronizados.
+        // no manualmente, para no desvincular el N4 de su trazabilidad operativa.
         $esperaAbierta = $this->cicloVida->esperaAbierta($idTicket);
         if ($esperaAbierta !== null && (int)($esperaAbierta['es_sistema'] ?? 0) === 1) {
             session()->setFlashdata('error', 'La espera corresponde a un caso con proveedor. Ciérralo desde el caso para reanudar el ticket.');
@@ -1411,18 +1519,16 @@ class Tickets extends BaseController
             return redirect()->back();
         }
 
-        $sla = $resultado['aplicado_sla']
-            ? ' El SLA se extendió por el tiempo de espera (política con pausa).'
-            : ' El SLA no se pausó (la política no descuenta esperas).';
+        $textoPlazos = ' El SLA global y el OLA siguieron corriendo: la pausa fue solo operativa.';
 
         $this->historialModel->registrarAccion(
             $idTicket,
             $data['id_usuario'],
             'Ticket Reanudado',
-            'El ticket volvió a atención activa tras ' . formato_minutos($resultado['minutos']) . ' de espera.' . $sla
+            'El ticket volvió a atención activa tras ' . formato_minutos($resultado['minutos']) . ' de espera.' . $textoPlazos
         );
 
-        session()->setFlashdata('success', 'Ticket reanudado tras ' . formato_minutos($resultado['minutos']) . ' de espera.' . $sla);
+        session()->setFlashdata('success', 'Ticket reanudado tras ' . formato_minutos($resultado['minutos']) . ' de espera.' . $textoPlazos);
         return redirect()->to('/tickets/detalles/' . $idTicket);
     }
 
@@ -1474,8 +1580,8 @@ class Tickets extends BaseController
 
         $now = date('Y-m-d H:i:s');
 
-        // Cierra cualquier espera abierta antes de resolver. Si la política
-        // pausa en espera, el vencimiento del SLA se extiende aquí.
+        // Cierra esperas abiertas solo para trazabilidad operativa. El SLA
+        // global no se extiende y la visita OLA se cierra al resolver.
         $espera = $this->cicloVida->cerrarEsperasAbiertas($idTicket, $data['id_usuario'], $now);
 
         $this->ticketModel->update($idTicket, [
@@ -1488,11 +1594,20 @@ class Tickets extends BaseController
         // Ciclo de vida: cierra "En Proceso" y abre "Resuelto".
         $this->cicloVida->cambiarEstado($idTicket, 3, $data['id_usuario'], 'Solución registrada', $now);
 
-        // Cerrar el registro de asignación abierto (reloj del OLA por nivel)
+        // Cerrar la asignación abierta y la visita OLA activa. La visita se
+        // cierra con la fecha de resolución y se marca cumplida o incumplida
+        // según su vencimiento efectivo.
         $this->ticketModel->db->table('ticket_asignaciones')
             ->where('id_ticket', $idTicket)
             ->where('fecha_fin IS NULL', null, false)
             ->update(['fecha_fin' => $now]);
+
+        $this->olaVisitas->cerrar(
+            $idTicket,
+            $data['id_usuario'],
+            'Ticket resuelto',
+            $now
+        );
 
         $this->historialModel->registrarAccion(
             $idTicket,
@@ -1546,11 +1661,19 @@ class Tickets extends BaseController
             'fecha_cierre' => $now,
         ]);
 
-        // Por seguridad, cerrar cualquier registro de asignación que quedara abierto
+        // Por seguridad, cerrar cualquier registro de asignación o visita OLA
+        // que hubiera quedado abierto.
         $this->ticketModel->db->table('ticket_asignaciones')
             ->where('id_ticket', $idTicket)
             ->where('fecha_fin IS NULL', null, false)
             ->update(['fecha_fin' => $now]);
+
+        $this->olaVisitas->cerrar(
+            $idTicket,
+            $data['id_usuario'],
+            'Cierre definitivo del ticket',
+            $now
+        );
 
         // Ciclo de vida: cierra "Resuelto" y abre "Cerrado".
         $this->cicloVida->cambiarEstado($idTicket, 4, $data['id_usuario'], 'Cierre confirmado', $now);

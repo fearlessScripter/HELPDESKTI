@@ -381,7 +381,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                         <?= esc(fecha_hora($esp['fecha_inicio'])) ?>
                                         <?= !empty($esp['fecha_fin']) ? ' → ' . esc(fecha_hora($esp['fecha_fin'])) : '' ?>
                                         <?php if ((int)($esp['aplicado_sla'] ?? 0) === 1): ?>
-                                            · <span class="text-success"><i class="bi bi-pause-circle"></i> SLA pausado</span>
+                                            · <span class="text-secondary"><i class="bi bi-pause-circle"></i> Pausa operativa registrada</span>
                                         <?php endif; ?>
                                     </div>
                                 </li>
@@ -453,6 +453,112 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                     <div class="d-flex justify-content-between mt-1 small text-muted">
                                         <span>Transcurrido: <span id="slaTranscurrido"><?= formato_minutos($sla['minutos_transcurridos']) ?></span></span>
                                         <span>Total: <?= formato_minutos($sla['minutos_totales']) ?></span>
+                                    </div>
+                                </div>
+                            <?php endif; ?>
+
+                            <?php // Control de OLA por visita (solo Técnico y Administrador) ?>
+                            <?php if ($verSla && !empty($visitasNivel)): ?>
+                                <?php
+                                    $visitaActual = $visitaOlaActual ?? null;
+                                    $inicioOla = $visitaActual !== null ? strtotime((string)$visitaActual['fecha_inicio']) : false;
+                                    $venceOla  = $visitaActual !== null && !empty($visitaActual['fecha_vencimiento_ola'])
+                                        ? strtotime((string)$visitaActual['fecha_vencimiento_ola'])
+                                        : false;
+                                    $ahoraOla = time();
+                                    $pctOla = 0;
+                                    if ($inicioOla !== false && $venceOla !== false && $venceOla > $inicioOla) {
+                                        $pctOla = (int)min(100, max(0, round(($ahoraOla - $inicioOla) / ($venceOla - $inicioOla) * 100)));
+                                    }
+                                ?>
+                                <div class="mt-4 pt-3 border-top" id="olaControl"
+                                     data-inicio="<?= $inicioOla !== false ? esc($inicioOla * 1000) : '' ?>"
+                                     data-vence="<?= $venceOla !== false ? esc($venceOla * 1000) : '' ?>">
+                                    <h6 class="fw-bold mb-2">Control de OLA por Visita</h6>
+                                    <?php if ($visitaActual !== null): ?>
+                                        <?php $nivelOla = (int)$visitaActual['nivel']; ?>
+                                        <div class="d-flex justify-content-between mb-1 small">
+                                            <span>
+                                                <span class="badge bg-primary">N<?= $nivelOla ?></span>
+                                                <span id="olaRestante">
+                                                    <?php if ($venceOla === false): ?>
+                                                        <strong class="text-warning-emphasis">OLA pendiente de configuración</strong>
+                                                    <?php elseif ($ahoraOla > $venceOla): ?>
+                                                        <strong class="text-danger">OLA vencido hace <?= formato_minutos((int)floor(($ahoraOla - $venceOla) / 60)) ?></strong>
+                                                    <?php else: ?>
+                                                        Tiempo restante: <strong><?= formato_minutos((int)floor(($venceOla - $ahoraOla) / 60)) ?></strong>
+                                                    <?php endif; ?>
+                                                </span>
+                                            </span>
+                                            <span class="text-muted" id="olaPorcentaje"><?= $pctOla ?>%</span>
+                                        </div>
+                                        <?php if ($venceOla !== false): ?>
+                                            <div class="progress" style="height: 8px;">
+                                                <div class="progress-bar <?= $ahoraOla > $venceOla ? 'bg-danger' : ($pctOla > 75 ? 'bg-warning' : 'bg-success') ?>"
+                                                     id="olaBarra" role="progressbar" style="width: <?= $pctOla ?>%;"></div>
+                                            </div>
+                                            <div class="d-flex justify-content-between mt-1 small text-muted">
+                                                <span>Inicio: <?= esc(fecha_hora($visitaActual['fecha_inicio'])) ?></span>
+                                                <span>Vence: <?= esc(fecha_hora($visitaActual['fecha_vencimiento_ola'])) ?></span>
+                                            </div>
+                                            <?php if (!empty($visitaActual['fecha_vencimiento_ola_teorica'])
+                                                && $visitaActual['fecha_vencimiento_ola_teorica'] !== $visitaActual['fecha_vencimiento_ola']): ?>
+                                                <div class="small text-muted">El OLA configurado fue limitado por el vencimiento global del SLA.</div>
+                                            <?php endif; ?>
+                                        <?php else: ?>
+                                            <div class="small text-muted">
+                                                La política no definió OLA para este nivel. La visita queda sin plazo ni alertas OLA.
+                                            </div>
+                                        <?php endif; ?>
+                                    <?php else: ?>
+                                        <div class="small text-muted">No hay una visita OLA abierta (ticket resuelto o cerrado).</div>
+                                    <?php endif; ?>
+
+                                    <h6 class="fw-semibold small text-uppercase text-muted mt-3 mb-2">Historial de visitas OLA</h6>
+                                    <div class="table-responsive">
+                                        <table class="table table-sm align-middle mb-0">
+                                            <thead class="text-muted small">
+                                                <tr>
+                                                    <th>Nivel</th>
+                                                    <th>Inicio</th>
+                                                    <th>Fin</th>
+                                                    <th>OLA</th>
+                                                    <th>Vence</th>
+                                                    <th>Estado</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <?php foreach ($visitasNivel as $v): ?>
+                                                    <?php
+                                                        $venceV = !empty($v['fecha_vencimiento_ola']) ? strtotime((string)$v['fecha_vencimiento_ola']) : false;
+                                                        if (($v['minutos_ola'] ?? null) === null) {
+                                                            $estadoV = ['Sin OLA', 'bg-secondary'];
+                                                        } elseif (!empty($v['fecha_fin'])) {
+                                                            $estadoV = (int)($v['cumplido'] ?? 0) === 1
+                                                                ? ['Cumplida', 'bg-success']
+                                                                : ['Incumplida', 'bg-danger'];
+                                                        } elseif ($venceV !== false && time() > $venceV) {
+                                                            $estadoV = ['Vencida (abierta)', 'bg-danger'];
+                                                        } else {
+                                                            $estadoV = ['En curso', 'bg-info text-dark'];
+                                                        }
+                                                    ?>
+                                                    <tr>
+                                                        <td><span class="badge bg-primary">N<?= (int)$v['nivel'] ?></span></td>
+                                                        <td class="small"><?= esc(fecha_hora($v['fecha_inicio'])) ?></td>
+                                                        <td class="small"><?= !empty($v['fecha_fin']) ? esc(fecha_hora($v['fecha_fin'])) : '—' ?></td>
+                                                        <td class="small"><?= ($v['minutos_ola'] ?? null) !== null ? formato_minutos((int)$v['minutos_ola']) : 'Pendiente' ?></td>
+                                                        <td class="small"><?= !empty($v['fecha_vencimiento_ola']) ? esc(fecha_hora($v['fecha_vencimiento_ola'])) : '—' ?></td>
+                                                        <td class="small">
+                                                            <span class="badge <?= $estadoV[1] ?>"><?= $estadoV[0] ?></span>
+                                                            <?php if (!empty($v['motivo_cierre'])): ?>
+                                                                <div class="text-muted"><?= esc($v['motivo_cierre']) ?></div>
+                                                            <?php endif; ?>
+                                                        </td>
+                                                    </tr>
+                                                <?php endforeach; ?>
+                                            </tbody>
+                                        </table>
                                     </div>
                                 </div>
                             <?php endif; ?>
@@ -783,7 +889,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                     <p class="small text-muted mb-3">
                         El ticket seguirá <strong>En Proceso</strong> y su técnico actual no cambia. Solo se registra el motivo
                         y el tiempo detenido; <strong>no se adjuntan archivos ni imágenes</strong>.
-                        Por defecto el SLA no se pausa; si la política del ticket lo define, el SLA se extiende al reanudar.
+                        La pausa es un control operativo: <strong>el SLA global y el OLA siguen corriendo</strong>.
                     </p>
                     <div class="mb-3">
                         <label class="form-label fw-bold" for="id_motivo_espera">Motivo <span class="text-danger">*</span></label>
@@ -1158,6 +1264,64 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
     }
 
     setInterval(actualizar, 60000);
+})();
+</script>
+<?php endif; ?>
+
+<?php
+    $olaJsInicio = !empty($visitaOlaActual['fecha_inicio']) ? strtotime((string)$visitaOlaActual['fecha_inicio']) : false;
+    $olaJsVence  = !empty($visitaOlaActual['fecha_vencimiento_ola']) ? strtotime((string)$visitaOlaActual['fecha_vencimiento_ola']) : false;
+?>
+<?php if ($olaJsInicio !== false && $olaJsVence !== false): ?>
+<script>
+(function () {
+    var box = document.getElementById('olaControl');
+    if (!box) return;
+
+    var inicio = parseInt(box.dataset.inicio, 10);
+    var vence  = parseInt(box.dataset.vence, 10);
+    if (!inicio || !vence) return;
+
+    function formatoMinutosOla(min) {
+        min = Math.max(0, Math.floor(min));
+        var dias = Math.floor(min / 1440), horas = Math.floor((min % 1440) / 60), mins = min % 60;
+        var partes = [];
+        if (horas > 0) partes.push(horas + ' h');
+        if (mins > 0 || (dias === 0 && horas === 0)) partes.push(mins + ' min');
+        var texto = partes.join(' ');
+        if (dias > 0) {
+            var d = dias + (dias === 1 ? ' día' : ' días');
+            texto = texto === '' ? d : d + ', ' + texto;
+        }
+        return texto;
+    }
+
+    function actualizarOla() {
+        var ahora = Date.now();
+        var total = Math.max(1, Math.floor((vence - inicio) / 60000));
+        var transcurrido = Math.max(0, Math.floor((ahora - inicio) / 60000));
+        var restante = Math.trunc((vence - ahora) / 60000);
+        var porcentaje = Math.min(100, Math.round(transcurrido / total * 100));
+        var vencido = ahora > vence;
+
+        var texto = document.getElementById('olaRestante');
+        if (texto) {
+            texto.innerHTML = vencido
+                ? '<strong class="text-danger">OLA vencido hace ' + formatoMinutosOla(-restante) + '</strong>'
+                : 'Tiempo restante: <strong>' + formatoMinutosOla(restante) + '</strong>';
+        }
+
+        var pct = document.getElementById('olaPorcentaje');
+        if (pct) pct.textContent = porcentaje + '%';
+
+        var barra = document.getElementById('olaBarra');
+        if (barra) {
+            barra.style.width = porcentaje + '%';
+            barra.className = 'progress-bar ' + (vencido ? 'bg-danger' : (porcentaje > 75 ? 'bg-warning' : 'bg-success'));
+        }
+    }
+
+    setInterval(actualizarOla, 60000);
 })();
 </script>
 <?php endif; ?>

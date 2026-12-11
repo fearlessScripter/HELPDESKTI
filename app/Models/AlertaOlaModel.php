@@ -5,8 +5,10 @@ namespace App\Models;
 use CodeIgniter\Model;
 
 /**
- * Alertas de OLA ya enviadas. El índice único (id_asignacion, tipo) evita
- * notificar dos veces el mismo vencimiento aunque la revisión corra varias veces.
+ * Alertas de OLA ya enviadas.
+ *
+ * Las alertas nuevas se registran por visita (`id_visita`, tipo). Las filas
+ * históricas conservan `id_asignacion` aunque la asignación ya esté cerrada.
  */
 class AlertaOlaModel extends Model
 {
@@ -16,6 +18,7 @@ class AlertaOlaModel extends Model
     protected $useAutoIncrement = true;
     protected $allowedFields    = [
         'id_asignacion',
+        'id_visita',
         'tipo',
         'fecha_envio',
     ];

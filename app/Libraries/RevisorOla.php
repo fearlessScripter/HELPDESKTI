@@ -6,22 +6,19 @@ use Config\Enrutamiento;
 use Config\Notificaciones;
 
 /**
- * Revisa el OLA (acuerdo operativo interno) de cada registro de asignación.
+ * Revisa el OLA de cada visita de nivel.
  *
- * Cada paso de un ticket por un nivel tiene su propio plazo:
- *   vencimiento OLA = fecha_inicio + (SLA total × % del nivel / 100),
- * sin superar nunca la fecha de vencimiento del SLA del ticket.
+ * Una visita nace al entrar al nivel y conserva su propio vencimiento efectivo,
+ * que ya fue calculado como mínimo entre el OLA configurado y el SLA global.
+ * Reasignar un técnico dentro del mismo nivel no crea otra visita.
  *
- * A diferencia del OLA histórico del reporte (25 % desde la creación hasta la
- * primera asignación), este OLA se mide por asignación y por nivel (40/35/25 %).
+ * Alertas separadas:
+ *  - "por_vencer": se consumió el porcentaje de aviso de la visita (75 % por defecto).
+ *  - "vencido":    se superó el vencimiento OLA efectivo.
  *
- * Alertas:
- *  - "por_vencer": se consumió el % de aviso configurado del plazo del nivel.
- *  - "vencido":    se superó el plazo del nivel sin cerrar la asignación.
- *
- * Destinatarios: técnico del registro + administradores. Nunca el solicitante.
- * Cada alerta se registra en `alertas_ola` (único asignación+tipo) ANTES de
- * notificar, por lo que se envía una sola vez aunque la revisión corra en paralelo.
+ * El vencimiento NO cambia el estado, no reasigna y no escala automáticamente.
+ * Solo registra el incumplimiento y notifica al nivel responsable y a los
+ * administradores. Nunca al solicitante.
  */
 class RevisorOla
 {
@@ -45,17 +42,25 @@ class RevisorOla
         $db       = \Config\Database::connect();
         $ahora    = time();
         $ahoraSql = date('Y-m-d H:i:s', $ahora);
-        $aviso    = max(1, min(99, $this->config->olaAvisoPorcentaje));
         $enviadas = ['por_vencer' => 0, 'vencido' => 0];
 
-        // Asignaciones abiertas de tickets aún no resueltos.
-        $filas = $db->table('ticket_asignaciones a')
-            ->select('a.id_asignacion, a.id_ticket, a.id_tecnico, a.nivel, a.fecha_inicio,
-                      t.codigo_ticket, t.asunto, t.fecha_vencimiento_sla,
-                      p.tiempo_sla_minutos')
-            ->join('tickets t', 't.id_ticket = a.id_ticket')
-            ->join('prioridades p', 'p.id_prioridad = t.id_prioridad', 'left')
-            ->where('a.fecha_fin IS NULL', null, false)
+        // Visitas abiertas de tickets aún no resueltos, con OLA configurado.
+        $filas = $db->table('ticket_nivel_visitas v')
+            ->select('
+                v.id_visita, v.id_ticket, v.nivel, v.fecha_inicio,
+                v.fecha_vencimiento_ola_teorica, v.fecha_vencimiento_ola,
+                v.aviso_porcentaje, t.codigo_ticket, t.asunto,
+                t.id_tecnico_asignado, t.ola_aviso_porcentaje,
+                a.id_tecnico
+            ')
+            ->join('tickets t', 't.id_ticket = v.id_ticket')
+            ->join(
+                'ticket_asignaciones a',
+                "a.id_visita = v.id_visita AND a.fecha_fin IS NULL",
+                'left'
+            )
+            ->where('v.fecha_fin IS NULL', null, false)
+            ->where('v.fecha_vencimiento_ola IS NOT NULL', null, false)
             ->whereIn('t.id_estado', [1, 2])
             ->where('t.fecha_resolucion IS NULL')
             ->get()->getResultArray();
@@ -67,26 +72,20 @@ class RevisorOla
         $admins = $this->notificador->idsAdministradores();
 
         foreach ($filas as $f) {
-            $slaMin = (int)($f['tiempo_sla_minutos'] ?? 0);
-            $pct    = (int)$this->config->porcentajeOla((int)$f['nivel']);
-            if ($slaMin <= 0 || $pct <= 0 || empty($f['fecha_inicio'])) {
+            if (empty($f['fecha_inicio']) || empty($f['fecha_vencimiento_ola'])) {
                 continue;
             }
 
-            $inicio = strtotime($f['fecha_inicio']);
-            if ($inicio === false) {
+            $inicio = strtotime((string)$f['fecha_inicio']);
+            $finOla = strtotime((string)$f['fecha_vencimiento_ola']);
+            if ($inicio === false || $finOla === false) {
                 continue;
             }
 
-            // Plazo del nivel, con tope en el vencimiento del SLA del ticket.
-            $duracionOla = (int)round($slaMin * 60 * $pct / 100);
-            $finOla      = $inicio + $duracionOla;
-            if (!empty($f['fecha_vencimiento_sla'])) {
-                $finSla = strtotime($f['fecha_vencimiento_sla']);
-                if ($finSla !== false && $finSla < $finOla) {
-                    $finOla = $finSla;
-                }
-            }
+            $aviso = $f['aviso_porcentaje'] !== null
+                ? (int)$f['aviso_porcentaje']
+                : (int)($f['ola_aviso_porcentaje'] ?? $this->config->olaAvisoPorcentaje);
+            $aviso = max(1, min(99, $aviso));
 
             $vencido = $ahora >= $finOla;
             $avisoTs = $inicio + (int)round(($finOla - $inicio) * $aviso / 100);
@@ -99,9 +98,10 @@ class RevisorOla
                 continue;
             }
 
-            // Registrar primero: si ya existía (otra revisión se adelantó), no se repite.
+            // Registrar primero: el único (id_visita, tipo) evita duplicados.
             $db->table('alertas_ola')->ignore(true)->insert([
-                'id_asignacion' => (int)$f['id_asignacion'],
+                'id_asignacion' => null,
+                'id_visita'     => (int)$f['id_visita'],
                 'tipo'          => $tipo,
                 'fecha_envio'   => $ahoraSql,
             ]);
@@ -109,20 +109,30 @@ class RevisorOla
                 continue;
             }
 
+            if ($vencido) {
+                // Deja constancia del incumplimiento; la visita sigue abierta
+                // hasta que el ticket se resuelva o escale.
+                $db->table('ticket_nivel_visitas')
+                    ->where('id_visita', (int)$f['id_visita'])
+                    ->where('cumplido IS NULL', null, false)
+                    ->update(['cumplido' => 0]);
+            }
+
             $destinatarios = $admins;
-            if (!empty($f['id_tecnico'])) {
-                $destinatarios[] = (int)$f['id_tecnico'];
+            $idTecnico = (int)($f['id_tecnico'] ?? $f['id_tecnico_asignado'] ?? 0);
+            if ($idTecnico > 0) {
+                $destinatarios[] = $idTecnico;
             }
 
             $nivel = 'N' . (int)$f['nivel'];
             if ($vencido) {
-                $mensaje = "OLA vencido en {$nivel}: el ticket #{$f['codigo_ticket']} superó el plazo de su nivel el "
-                    . fecha_hora(date('Y-m-d H:i:s', $finOla)) . ". Asunto: {$f['asunto']}";
+                $mensaje = "OLA vencido en la visita {$nivel}: el ticket #{$f['codigo_ticket']} superó el plazo efectivo de su nivel el "
+                    . fecha_hora((string)$f['fecha_vencimiento_ola']) . '. El ticket continúa su curso. Asunto: ' . $f['asunto'];
                 $tipoNotificacion = 'urgente';
             } else {
-                $restante = intdiv($finOla - $ahora, 60);
-                $mensaje = "OLA por vencer en {$nivel}: el ticket #{$f['codigo_ticket']} vence su plazo de nivel en "
-                    . formato_minutos($restante) . ". Asunto: {$f['asunto']}";
+                $restante = max(0, (int)round(($finOla - $ahora) / 60));
+                $mensaje = "OLA por vencer en la visita {$nivel}: el ticket #{$f['codigo_ticket']} vence su plazo de nivel en "
+                    . formato_minutos($restante) . '. Asunto: ' . $f['asunto'];
                 $tipoNotificacion = 'alerta';
             }
 

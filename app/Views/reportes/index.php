@@ -244,7 +244,7 @@ $this->setVar('topbar', [
         </div>
 
         <!-- Indicadores OLA -->
-        <h5 class="fw-bold mb-3">Indicadores OLA (Operativa Interna)</h5>
+        <h5 class="fw-bold mb-3">Indicadores OLA (Visitas por Nivel)</h5>
         <div class="row g-4 mb-5">
             <div class="col-md-6 col-xl-3">
                 <div class="card border-0 shadow-sm h-100">
@@ -275,18 +275,13 @@ $this->setVar('topbar', [
                     <div class="card-body d-flex align-items-center gap-3">
                         <div class="bg-info bg-opacity-10 p-3 rounded"><i class="bi bi-diagram-3 fs-4 text-info"></i></div>
                         <div>
-                            <div class="kpi-titulo text-muted text-uppercase fw-bold mb-1">Cumplimiento OLA (Asignación)</div>
+                            <div class="kpi-titulo text-muted text-uppercase fw-bold mb-1">Cumplimiento OLA (Visitas)</div>
                             <h3 class="fw-bold mb-0"><?= $r['ola_cumplimiento'] !== null ? $r['ola_cumplimiento'] . '%' : '—' ?></h3>
                             <div class="small <?= $claseOla ?>"><i class="bi <?= $iconoOla ?>"></i> <?= $textoOla ?> <span class="text-muted">(meta <?= $metaOla ?>%)</span></div>
-                            <?php
-                                // Plazo OLA por prioridad, calculado desde el catálogo (ej: Urgente 6 h · Alta 12 h ...)
-                                $plazosOla = implode(' · ', array_map(
-                                    static fn ($p) => $p['nombre'] . ': ' . formato_minutos(intdiv((int)$p['tiempo_sla_minutos'] * $olaPorcentaje, 100)),
-                                    $prioridades
-                                ));
-                            ?>
-                            <div class="small text-muted"><?= $r['ola_incumplidos'] ?> fuera de plazo de <?= $r['ola_evaluados'] ?> evaluados</div>
-                            <div class="small text-muted" title="<?= esc($plazosOla) ?>">Asignar dentro del <?= $olaPorcentaje ?>% del SLA <i class="bi bi-info-circle"></i></div>
+                            <div class="small text-muted"><?= $r['ola_incumplidos'] ?> fuera de plazo de <?= $r['ola_evaluados'] ?> visitas evaluadas</div>
+                            <div class="small text-muted" title="Las visitas sin OLA configurado no se evalúan ni generan una brecha inventada.">
+                                <?= (int)$r['ola_sin_configurar'] ?> visita(s) con OLA pendiente <i class="bi bi-info-circle"></i>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -556,14 +551,14 @@ $this->setVar('topbar', [
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-body">
                 <h5 class="fw-bold mb-1">Tiempo por Nivel de Soporte</h5>
-                <p class="small text-muted mb-3">Tiempo que el ticket permaneció en cada nivel, medido en los registros de asignación. Los registros abiertos cuentan hasta ahora.</p>
+                <p class="small text-muted mb-3">Tiempo que el ticket permaneció en cada nivel, medido en las visitas OLA. Las visitas abiertas cuentan hasta ahora.</p>
                 <div class="table-responsive">
                     <table class="table table-sm align-middle mb-0">
                         <thead class="text-muted small">
                             <tr>
                                 <th>Nivel</th>
                                 <th class="text-center">Tickets</th>
-                                <th class="text-center">Asignaciones</th>
+                                <th class="text-center">Visitas OLA</th>
                                 <th class="text-center">Promedio</th>
                                 <th class="text-center">Total acumulado</th>
                             </tr>
@@ -573,7 +568,7 @@ $this->setVar('topbar', [
                             <tr>
                                 <td><span class="badge bg-primary">N<?= (int)$tn['nivel'] ?></span></td>
                                 <td class="text-center"><?= (int)$tn['tickets'] ?></td>
-                                <td class="text-center"><?= (int)$tn['asignaciones'] ?></td>
+                                <td class="text-center"><?= (int)$tn['visitas'] ?></td>
                                 <td class="text-center"><?= $tn['promedio'] !== null ? formato_minutos($tn['promedio']) : '—' ?></td>
                                 <td class="text-center"><?= formato_minutos((int)$tn['total']) ?></td>
                             </tr>
@@ -625,22 +620,20 @@ $this->setVar('topbar', [
             <div class="col-lg-6">
                 <div class="card border-0 shadow-sm h-100">
                     <div class="card-body">
-                        <h5 class="fw-bold mb-1">OLA por Nivel (por asignación)</h5>
+                        <h5 class="fw-bold mb-1">OLA por Visita de Nivel</h5>
                         <p class="small text-muted mb-3">
-                            Cada paso por un nivel tiene su propio plazo: N1
-                            <?= (int)config(\Config\Enrutamiento::class)->porcentajeOla(1) ?>%,
-                            N2 <?= (int)config(\Config\Enrutamiento::class)->porcentajeOla(2) ?>%,
-                            N3 <?= (int)config(\Config\Enrutamiento::class)->porcentajeOla(3) ?>% del SLA,
-                            con tope en el vencimiento del ticket.
+                            Cada ingreso a un nivel abre una visita con su propio plazo, configurado en la política.
+                            Reasignar dentro del mismo nivel no reinicia la visita; escalar abre una nueva.
+                            El vencimiento efectivo nunca supera el SLA global.
                         </p>
                         <div class="table-responsive">
                             <table class="table table-sm align-middle mb-0">
                                 <thead class="text-muted small">
                                     <tr>
                                         <th>Nivel</th>
-                                        <th class="text-center">Plazo</th>
                                         <th class="text-center">Evaluados</th>
                                         <th class="text-center">Cumplidos</th>
+                                        <th class="text-center">OLA pendiente</th>
                                         <th class="text-center">Cumplimiento</th>
                                     </tr>
                                 </thead>
@@ -649,9 +642,15 @@ $this->setVar('topbar', [
                                     <?php [$clsOlaNivel, $icoOlaNivel, $txtOlaNivel] = $estadoCumplimiento($o['porcentaje'] !== null ? (float)$o['porcentaje'] : null, $metaOla); ?>
                                     <tr>
                                         <td><span class="badge bg-primary">N<?= $o['nivel'] ?></span></td>
-                                        <td class="text-center"><?= $o['porcentaje_ola'] ?>%</td>
                                         <td class="text-center"><?= $o['evaluados'] ?></td>
                                         <td class="text-center"><?= $o['cumplidos'] ?></td>
+                                        <td class="text-center">
+                                            <?php if ($o['sin_configurar'] > 0): ?>
+                                                <span class="badge bg-warning-subtle text-warning-emphasis"><?= $o['sin_configurar'] ?></span>
+                                            <?php else: ?>
+                                                <span class="text-muted">—</span>
+                                            <?php endif; ?>
+                                        </td>
                                         <td class="text-center <?= $clsOlaNivel ?>" title="<?= $txtOlaNivel ?>">
                                             <i class="bi <?= $icoOlaNivel ?>"></i>
                                             <?= $o['porcentaje'] !== null ? $o['porcentaje'] . '%' : 'Sin datos' ?>
@@ -782,7 +781,7 @@ $this->setVar('topbar', [
                     </div>
                 <?php endif; ?>
                 <div class="small text-muted mt-2">
-                    <strong>SLA:</strong> plazo de solución según la prioridad. <strong>OLA:</strong> plazo interno de asignación (<?= $olaPorcentaje ?>% del SLA).
+                    <strong>SLA:</strong> plazo global de solución según la prioridad. <strong>OLA:</strong> plazo interno de cada visita de nivel, configurado por política y limitado por el SLA global.
                 </div>
             </div>
         </div>

@@ -100,6 +100,10 @@ class Reportes extends BaseController
             ->orderBy('tickets.fecha_creacion', 'DESC')
             ->findAll(self::MAX_AUDITORIA_IMPRESION);
 
+        // La auditoría necesita las visitas OLA para explicar cada brecha.
+        $auditoria         = $reporte->conVisitas($auditoria);
+        $auditoriaCompleta = $reporte->conVisitas($auditoriaCompleta);
+
         $data = [
             'id_usuario'      => (int)$session->get('id_usuario'),
             'nombre'          => $session->get('nombre_completo'),
@@ -127,7 +131,6 @@ class Reportes extends BaseController
             'areas'           => (new AreaModel())->getActivas(),
             'tecnicos'        => (new UsuarioModel())->where('id_rol', 2)->orderBy('nombre_completo')->findAll(),
             'prioridades'     => (new PrioridadModel())->orderBy('id_prioridad', 'DESC')->findAll(),
-            'olaPorcentaje'   => ReporteModel::OLA_PORCENTAJE,
         ];
 
         // Metas administrables (Configuración → Parámetros). Se leen antes de

@@ -16,6 +16,9 @@ use App\Models\SlaPoliticaReglaModel;
  *
  * El resultado se guarda como snapshot en el ticket, de modo que editar o
  * vencer una política solo afecta a los tickets nuevos de ese alcance.
+ *
+ * El SLA es global para el ticket. El OLA es independiente por nivel y se
+ * resuelve aquí junto con la política; NULL significa pendiente de definición.
  */
 class PoliticasSla
 {
@@ -36,6 +39,7 @@ class PoliticasSla
     /**
      * @return array{id_politica:?int, id_area:?int, politica_nombre:string,
      *               minutos_respuesta:int, minutos_resolucion:int,
+     *               ola_minutos_n1:?int, ola_minutos_n2:?int, ola_minutos_n3:?int,
      *               pausar_en_espera:bool, origen:string}
      */
     public function resolver(int $idArea, int $idPrioridad, ?string $fecha = null): array
@@ -55,7 +59,10 @@ class PoliticasSla
                     'politica_nombre'    => (string)$politica['nombre'],
                     'minutos_respuesta'  => max(0, (int)$regla['minutos_respuesta']),
                     'minutos_resolucion' => max(1, (int)$regla['minutos_resolucion']),
-                    'pausar_en_espera'   => (int)$politica['pausar_en_espera'] === 1,
+                    'ola_minutos_n1'     => $this->minutosOla($regla['minutos_ola_n1'] ?? null),
+                    'ola_minutos_n2'     => $this->minutosOla($regla['minutos_ola_n2'] ?? null),
+                    'ola_minutos_n3'     => $this->minutosOla($regla['minutos_ola_n3'] ?? null),
+                    'pausar_en_espera'   => false,
                     'origen'             => 'politica',
                 ];
             }
@@ -71,24 +78,37 @@ class PoliticasSla
             'politica_nombre'    => $politica !== null ? (string)$politica['nombre'] : 'Catálogo de prioridades (heredado)',
             'minutos_respuesta'  => max(1, (int)round($minutos * 0.25)),
             'minutos_resolucion' => $minutos,
-            'pausar_en_espera'   => $politica !== null && (int)$politica['pausar_en_espera'] === 1,
+            'ola_minutos_n1'     => null,
+            'ola_minutos_n2'     => null,
+            'ola_minutos_n3'     => null,
+            'pausar_en_espera'   => false,
             'origen'             => 'catalogo',
         ];
     }
 
     /**
-     * ¿La política del ticket pausa el SLA mientras está en espera?
+     * Normaliza un OLA configurado. 0, null o valores inválidos = pendiente.
+     */
+    private function minutosOla($valor): ?int
+    {
+        if ($valor === null || $valor === '') {
+            return null;
+        }
+
+        $minutos = (int)$valor;
+        return $minutos > 0 ? $minutos : null;
+    }
+
+    /**
+     * La pausa operativa ya no detiene el SLA ni el OLA.
+     *
+     * Se conserva el método por compatibilidad con llamadas antiguas, pero
+     * siempre devuelve false: la aprobación de pausa solo deja trazabilidad
+     * operativa y no extiende ningún plazo.
      */
     public function pausaEnEspera(?int $idPolitica): bool
     {
-        if (empty($idPolitica)) {
-            return false;
-        }
-
-        // Se respeta la política con la que nació el ticket, aunque luego se
-        // desactive: el ticket conserva su snapshot.
-        $politica = $this->politicas->find($idPolitica);
-        return $politica !== null && (int)$politica['pausar_en_espera'] === 1;
+        return false;
     }
 
     /**

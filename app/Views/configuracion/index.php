@@ -31,7 +31,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
             </li>
             <li class="nav-item" role="presentation">
                 <button class="nav-link fw-semibold" id="tab-sla-btn" data-bs-toggle="tab" data-bs-target="#tab-sla" type="button" role="tab">
-                    <i class="bi bi-file-earmark-text me-1"></i> Políticas de SLA
+                    <i class="bi bi-file-earmark-text me-1"></i> Políticas de SLA y OLA
                 </button>
             </li>
             <li class="nav-item" role="presentation">
@@ -55,9 +55,9 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                 <div class="card-body">
                     <h5 class="fw-bold mb-1">Metas y avisos</h5>
                     <p class="text-muted small mb-4">
-                        Estos valores se usan en los reportes y en las alertas automáticas. El modelo de soporte
-                        por niveles se muestra más abajo en modo lectura: sus valores técnicos se mantienen en
-                        la configuración del sistema para no romper la asignación de tickets.
+                        Estos valores se usan en los reportes y en las alertas automáticas. Los plazos de SLA y
+                        OLA se configuran en cada política, por prioridad y nivel; el modelo de soporte se muestra
+                        más abajo solo como referencia de asignación.
                     </p>
                     <form action="<?= base_url('/configuracion/actualizar') ?>" method="post">
                         <?= csrf_field() ?>
@@ -70,7 +70,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                             <div class="col-md-4">
                                 <label class="form-label fw-semibold" for="meta_ola">Meta de cumplimiento OLA (%)</label>
                                 <input type="number" class="form-control" id="meta_ola" name="meta_ola" min="1" max="100" value="<?= (int)$metaOla ?>" required>
-                                <div class="form-text">Sobre la asignación dentro del plazo interno.</div>
+                                <div class="form-text">Sobre las visitas OLA cerradas o vencidas que tengan un plazo configurado.</div>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label fw-semibold" for="aviso_sla">Aviso "SLA por vencer" (%)</label>
@@ -85,14 +85,6 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                 </div>
             </div>
 
-            <?php
-                // Valores de solo lectura del modelo de niveles. Se leen de
-                // Config\Enrutamiento: aquí no se editan ni se cambian sus defaults.
-                $ejemploMinutosSla = 2880; // Prioridad Alta
-                $ejemploOlaN1      = (int)round($ejemploMinutosSla * ($enrutamiento->porcentajeOla(1) / 100));
-                $ejemploHoras      = intdiv($ejemploOlaN1, 60);
-                $ejemploMinutos    = $ejemploOlaN1 % 60;
-            ?>
             <div class="card border-0 shadow-sm mt-4">
                 <div class="card-body">
                     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
@@ -141,27 +133,26 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                         </div>
 
                         <div class="col-lg-4">
-                            <h6 class="fw-semibold small text-uppercase text-muted mb-2">Porcentaje del SLA por nivel (OLA)</h6>
+                            <h6 class="fw-semibold small text-uppercase text-muted mb-2">OLA por visita de nivel</h6>
+                            <p class="small mb-2">
+                                Se configura por política, prioridad y nivel (N1/N2/N3). No se calcula con porcentajes.
+                            </p>
                             <ul class="list-group list-group-flush small">
-                                <?php foreach ([1, 2, 3] as $nivel): ?>
-                                    <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                                        <span>Nivel N<?= $nivel ?></span>
-                                        <span class="badge bg-warning text-dark"><?= (int)$enrutamiento->porcentajeOla($nivel) ?> %</span>
-                                    </li>
-                                <?php endforeach; ?>
+                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                                    <span>Inicio</span><span class="badge bg-primary">Al entrar al nivel</span>
+                                </li>
+                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                                    <span>Reasignar mismo nivel</span><span class="badge bg-secondary">No reinicia</span>
+                                </li>
+                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                                    <span>Escalar</span><span class="badge bg-warning text-dark">Nueva visita</span>
+                                </li>
                             </ul>
                             <div class="small text-muted mt-2">
-                                <strong>Fórmula:</strong> fecha_inicio + (SLA total × % del nivel), con tope en el
-                                vencimiento del SLA.
+                                Vencimiento efectivo = mínimo entre OLA configurado y SLA global. Sin OLA configurado,
+                                la visita queda pendiente y no genera alertas OLA.
                             </div>
                         </div>
-                    </div>
-
-                    <div class="alert alert-info border-0 small mt-4 mb-0">
-                        <i class="bi bi-lightbulb me-1"></i>
-                        <strong>Ejemplo:</strong> Prioridad Alta (<?= $ejemploMinutosSla ?> min) →
-                        OLA N1 = <?= $ejemploOlaN1 ?> min ≈ <?= $ejemploHoras ?> h <?= $ejemploMinutos ?> min
-                        desde la asignación.
                     </div>
                 </div>
             </div>
@@ -175,9 +166,9 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                         <div>
                             <h5 class="fw-bold mb-1">Acuerdos de nivel de servicio</h5>
                             <p class="text-muted small mb-0">
-                                Cada política define plazos de respuesta y resolución por prioridad, con fecha de vigencia y
-                                alcance por área. Si hay más de una política vigente para el mismo alcance, se usa la de
-                                vigencia más reciente. Los tickets ya creados conservan su snapshot.
+                                Cada política define el SLA de respuesta/resolución y el OLA por prioridad y nivel, con
+                                fecha de vigencia y alcance por área. Si hay más de una política vigente para el mismo
+                                alcance, se usa la de vigencia más reciente. Los tickets ya creados conservan su snapshot.
                             </p>
                         </div>
                         <button type="button" class="btn btn-primary fw-bold" data-bs-toggle="modal" data-bs-target="#modalNuevaPolitica">
@@ -193,8 +184,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                     <th>Alcance</th>
                                     <th class="text-center">Vigencia</th>
                                     <th class="text-center">Estado</th>
-                                    <th class="text-center">Pausa en espera</th>
-                                    <th class="text-center">Reglas (respuesta / resolución)</th>
+                                    <th class="text-center">Reglas (SLA / OLA por nivel)</th>
                                     <th class="text-end">Acciones</th>
                                 </tr>
                             </thead>
@@ -223,22 +213,31 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                                 <span class="badge bg-warning text-dark">Fuera de vigencia</span>
                                             <?php endif; ?>
                                         </td>
-                                        <td class="text-center">
-                                            <?= (int)$politica['pausar_en_espera'] === 1
-                                                ? '<span class="badge bg-info text-dark">Sí</span>'
-                                                : '<span class="badge bg-dark">No</span>' ?>
-                                        </td>
                                         <td class="small">
                                             <?php if (!empty($politica['reglas'])): ?>
                                                 <div class="reglas-politica">
                                                 <?php foreach ($prioridades as $prioridad): ?>
-                                                    <?php $regla = $politica['reglas'][(int)$prioridad['id_prioridad']] ?? null; ?>
-                                                    <?php if ($regla === null) continue; ?>
+                                                    <?php
+                                                        $regla = $politica['reglas'][(int)$prioridad['id_prioridad']] ?? null;
+                                                        if ($regla === null) continue;
+                                                        $olas = [];
+                                                        foreach ([1, 2, 3] as $nivel) {
+                                                            $valor = $regla['minutos_ola_n' . $nivel] ?? null;
+                                                            $olas[] = 'N' . $nivel . ' ' . ($valor !== null
+                                                                ? formato_minutos((int)$valor)
+                                                                : 'pendiente');
+                                                        }
+                                                    ?>
                                                     <span><?= esc($prioridad['nombre']) ?></span>
-                                                    <span class="regla-valor text-nowrap">
-                                                        <?= formato_minutos((int)$regla['minutos_respuesta']) ?>
-                                                        /
-                                                        <strong><?= formato_minutos((int)$regla['minutos_resolucion']) ?></strong>
+                                                    <span class="regla-valor">
+                                                        <span class="text-nowrap">
+                                                            <?= formato_minutos((int)$regla['minutos_respuesta']) ?>
+                                                            /
+                                                            <strong><?= formato_minutos((int)$regla['minutos_resolucion']) ?></strong>
+                                                        </span>
+                                                        <div class="text-muted small text-nowrap">
+                                                            OLA <?= esc(implode(' · ', $olas)) ?>
+                                                        </div>
                                                     </span>
                                                 <?php endforeach; ?>
                                                 </div>
@@ -263,7 +262,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                     </tr>
                                     <?php endforeach; ?>
                                 <?php else: ?>
-                                    <tr><td colspan="7" class="text-center text-muted py-4">No hay políticas de SLA configuradas.</td></tr>
+                                    <tr><td colspan="6" class="text-center text-muted py-4">No hay políticas de SLA/OLA configuradas.</td></tr>
                                 <?php endif; ?>
                             </tbody>
                         </table>

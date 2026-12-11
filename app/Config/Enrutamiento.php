@@ -41,20 +41,12 @@ class Enrutamiento extends BaseConfig
     ];
 
     /**
-     * Porcentaje del tiempo total de SLA que corresponde a cada nivel.
-     * El OLA de un registro de ticket_asignaciones vence en:
-     *   fecha_inicio + (duración total del SLA × porcentaje / 100)
-     * sin superar nunca la fecha de vencimiento del SLA.
+     * Porcentaje del OLA a partir del cual se avisa "por vencer".
      *
-     * @var array<int, int>
+     * El OLA ya no se calcula con porcentajes del SLA: sus minutos se
+     * configuran por política, prioridad y nivel en `sla_politica_reglas`.
+     * Este valor solo define el umbral de aviso de cada visita.
      */
-    public array $olaPorcentajeNivel = [
-        1 => 40,
-        2 => 35,
-        3 => 25,
-    ];
-
-    /** Porcentaje del OLA a partir del cual se avisa "por vencer". */
     public int $olaAvisoPorcentaje = 75;
 
     /** Si un ticket Urgente entra a N1, avisar de inmediato a los técnicos N2. */
@@ -75,10 +67,5 @@ class Enrutamiento extends BaseConfig
         }
 
         return $this->capacidadPorNivel[$nivel] ?? $this->capacidadPorNivel[1] ?? 20;
-    }
-
-    public function porcentajeOla(int $nivel): int
-    {
-        return $this->olaPorcentajeNivel[$nivel] ?? 0;
     }
 }

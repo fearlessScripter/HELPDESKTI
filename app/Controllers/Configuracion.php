@@ -13,11 +13,12 @@ use Config\Enrutamiento;
 /**
  * Configuración administrable del sistema (solo Administrador).
  *
- * Aquí viven las políticas de SLA (con vigencia y alcance por área), el
+ * Aquí viven las políticas de SLA/OLA (con vigencia y alcance por área), el
  * catálogo de áreas con su puntuación, el catálogo de motivos de espera y las
- * metas de los reportes. Los parámetros que afectan la asignación (pesos de
- * prioridad, capacidad y % de OLA) siguen en Config\Enrutamiento; aquí solo se
- * muestran en modo lectura.
+ * metas de los reportes. Los parámetros de asignación (pesos de prioridad y
+ * capacidad) siguen en Config\Enrutamiento; aquí solo se muestran en modo
+ * lectura. El OLA ya no se calcula con porcentajes: se configura por política,
+ * prioridad y nivel (N1/N2/N3).
  */
 class Configuracion extends BaseController
 {
@@ -126,7 +127,6 @@ class Configuracion extends BaseController
         $hasta      = $this->fechaPost('vigente_hasta');
         $hastaRaw   = trim((string)$this->request->getPost('vigente_hasta'));
         $activo     = (int)$this->request->getPost('activo') === 1 ? 1 : 0;
-        $pausar     = (int)$this->request->getPost('pausar_en_espera') === 1 ? 1 : 0;
         $reglasPost = $this->request->getPost('reglas');
 
         if ($nombre === '' || mb_strlen($nombre) > 100) {
@@ -176,10 +176,29 @@ class Configuracion extends BaseController
                 return redirect()->to('/configuracion');
             }
 
+            // El OLA es opcional por nivel: vacío = pendiente de definición.
+            // No se rellenan valores por defecto ni porcentajes.
+            $olas = [];
+            foreach ([1 => 'ola_n1', 2 => 'ola_n2', 3 => 'ola_n3'] as $nivel => $campo) {
+                $texto = is_array($fila) ? trim((string)($fila[$campo] ?? '')) : '';
+                if ($texto === '') {
+                    $olas[$nivel] = null;
+                    continue;
+                }
+                if (!ctype_digit($texto) || (int)$texto < 1 || (int)$texto > 525600) {
+                    session()->setFlashdata('error', "El OLA N{$nivel} de la prioridad {$prioridad['nombre']} debe ser un número entero mayor que 0, o quedar vacío si aún no está definido.");
+                    return redirect()->to('/configuracion');
+                }
+                $olas[$nivel] = (int)$texto;
+            }
+
             $reglas[] = [
                 'id_prioridad'       => $idPrioridad,
                 'minutos_respuesta'  => $respuesta,
                 'minutos_resolucion' => $resolucion,
+                'minutos_ola_n1'     => $olas[1],
+                'minutos_ola_n2'     => $olas[2],
+                'minutos_ola_n3'     => $olas[3],
             ];
         }
 
@@ -190,7 +209,6 @@ class Configuracion extends BaseController
             'vigente_desde'    => $desde,
             'vigente_hasta'    => $hasta,
             'activo'           => $activo,
-            'pausar_en_espera' => $pausar,
             'fecha_actualizacion' => date('Y-m-d H:i:s'),
         ];
 
@@ -242,7 +260,7 @@ class Configuracion extends BaseController
             return redirect()->to('/configuracion');
         }
 
-        session()->setFlashdata('success', 'Política de SLA guardada. Los tickets nuevos de su alcance usarán estos plazos; los históricos conservan su snapshot.');
+        session()->setFlashdata('success', 'Política de SLA/OLA guardada. Los tickets nuevos conservan su snapshot; los históricos no se modifican.');
         return redirect()->to('/configuracion');
     }
 

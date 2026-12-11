@@ -5,7 +5,11 @@ namespace App\Models;
 use CodeIgniter\Model;
 
 /**
- * Historial de asignaciones por nivel (trazabilidad y OLA por nivel).
+ * Historial de asignaciones de técnico.
+ *
+ * La visita OLA vive en `ticket_nivel_visitas`; `id_visita` relaciona esta
+ * asignación con el ingreso al nivel. Reasignar dentro del mismo nivel conserva
+ * la misma visita.
  */
 class TicketAsignacionModel extends Model
 {
@@ -17,6 +21,7 @@ class TicketAsignacionModel extends Model
         'id_ticket',
         'id_tecnico',
         'nivel',
+        'id_visita',
         'fecha_inicio',
         'fecha_fin',
         'tipo',

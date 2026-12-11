@@ -35,6 +35,13 @@ class TicketModel extends Model
         'fecha_cierre',
         'fecha_vencimiento_sla',
         'fecha_limite_respuesta',
+        'sla_minutos_respuesta',
+        'sla_minutos_resolucion',
+        'ola_minutos_n1',
+        'ola_minutos_n2',
+        'ola_minutos_n3',
+        'sla_aviso_porcentaje',
+        'ola_aviso_porcentaje',
     ];
 
     /**
@@ -123,7 +130,7 @@ class TicketModel extends Model
                 tec.disponible as tecnico_disponible,
                 areas_departamentos.nombre as area_nombre,
                 prioridades.nombre as prioridad_nombre,
-                prioridades.tiempo_sla_minutos as sla_minutos,
+                COALESCE(tickets.sla_minutos_resolucion, prioridades.tiempo_sla_minutos) as sla_minutos,
                 estados_ticket.nombre as estado_nombre
             ')
             ->join('usuarios as sol', 'sol.id_usuario = tickets.id_solicitante')

@@ -5,7 +5,10 @@ namespace App\Models;
 use CodeIgniter\Model;
 
 /**
- * Reglas de una política de SLA: minutos de respuesta y de resolución por prioridad.
+ * Reglas de una política de SLA/OLA por prioridad.
+ *
+ * Los minutos OLA son opcionales: NULL significa que el nivel aún no tiene un
+ * acuerdo operativo definido y no se deben inventar valores.
  */
 class SlaPoliticaReglaModel extends Model
 {
@@ -18,6 +21,9 @@ class SlaPoliticaReglaModel extends Model
         'id_prioridad',
         'minutos_respuesta',
         'minutos_resolucion',
+        'minutos_ola_n1',
+        'minutos_ola_n2',
+        'minutos_ola_n3',
     ];
 
     /**

@@ -17,8 +17,8 @@ use Config\Enrutamiento;
  *    al de menor ocupación ponderada. Desempate: la última asignación más
  *    antigua y, por último, el id.
  *  - Cada asignación deja un registro en ticket_asignaciones y cierra el
- *    registro abierto anterior (si lo hay). El SLA del ticket no se reinicia:
- *    fecha_asignacion conserva la primera asignación.
+ *    registro abierto anterior (si lo hay). El SLA global y la visita OLA no
+ *    se reinician: una reasignación del mismo nivel conserva la visita.
  *  - La asignación se guarda en una transacción. Las notificaciones se envían
  *    después de confirmar la transacción, para que un fallo al notificar no
  *    deshaga la asignación.
@@ -31,6 +31,7 @@ class AsignadorTickets
     private Enrutamiento $config;
     private Notificador $notificador;
     private CicloVida $cicloVida;
+    private OlaVisitas $olaVisitas;
 
     public function __construct(
         ?TicketModel $ticketModel = null,
@@ -43,6 +44,7 @@ class AsignadorTickets
         $this->config       = config(Enrutamiento::class);
         $this->notificador  = $notificador ?? new Notificador();
         $this->cicloVida    = new CicloVida();
+        $this->olaVisitas   = new OlaVisitas();
     }
 
     /**
@@ -198,6 +200,10 @@ class AsignadorTickets
 
         $db->transBegin();
         try {
+            // Red de seguridad: toda asignación debe pertenecer a una visita de
+            // nivel. En reasignaciones la visita ya existe y NO se reinicia.
+            $visita = $this->olaVisitas->asegurarAbierta($ticket, $idUsuarioAccion, $now);
+
             // Cerrar la asignación abierta (si existe)
             $db->table('ticket_asignaciones')
                 ->where('id_ticket', $idTicket)
@@ -208,6 +214,7 @@ class AsignadorTickets
                 'id_ticket'         => $idTicket,
                 'id_tecnico'        => $idTecnico,
                 'nivel'             => $nivelTicket,
+                'id_visita'         => $visita !== null ? (int)$visita['id_visita'] : null,
                 'fecha_inicio'      => $now,
                 'fecha_fin'         => null,
                 'tipo'              => $tipo,
@@ -222,7 +229,7 @@ class AsignadorTickets
                 'id_estado'           => 2, // En Proceso
             ];
             // La primera asignación fija fecha_asignacion; las siguientes NO la
-            // reinician (el SLA y el OLA histórico no se pausan ni se reinician).
+            // reinician: el SLA global y la visita OLA tampoco se reinician.
             if (empty($ticket['fecha_asignacion'])) {
                 $datos['fecha_asignacion'] = $now;
             }

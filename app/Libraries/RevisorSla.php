@@ -6,9 +6,13 @@ use App\Models\ConfiguracionModel;
 use Config\Notificaciones;
 
 /**
- * Revisa los tickets abiertos y genera las alertas de SLA:
+ * Revisa los tickets abiertos y genera las alertas del SLA global:
  *  - "por vencer": se consumió el % configurado del plazo (por defecto 75 %).
  *  - "vencido": se superó la fecha de vencimiento sin registrar la solución.
+ *
+ * El SLA corre desde la creación del ticket y no se pausa por esperas. El
+ * umbral aplicado se lee del snapshot del ticket; los tickets históricos sin
+ * snapshot usan el valor global vigente.
  *
  * Destinatarios: técnico asignado (si lo hay) + administradores. Nunca el solicitante.
  * Cada alerta se registra en `alertas_sla` (índice único ticket+tipo) ANTES de notificar,
@@ -60,7 +64,7 @@ class RevisorSla
 
         // Tickets abiertos sin solución que ya consumieron el % de aviso y aún no tienen alerta de vencido
         $candidatos = $db->table('tickets t')
-            ->select('t.id_ticket, t.codigo_ticket, t.asunto, t.id_tecnico_asignado, t.fecha_creacion, t.fecha_vencimiento_sla, p.nombre AS prioridad')
+            ->select('t.id_ticket, t.codigo_ticket, t.asunto, t.id_tecnico_asignado, t.fecha_creacion, t.fecha_vencimiento_sla, t.sla_aviso_porcentaje, p.nombre AS prioridad')
             ->join('prioridades p', 'p.id_prioridad = t.id_prioridad', 'left')
             ->join('alertas_sla av', "av.id_ticket = t.id_ticket AND av.tipo = 'vencido'", 'left')
             ->whereIn('t.id_estado', [1, 2])
@@ -69,7 +73,7 @@ class RevisorSla
             ->where('av.id_alerta IS NULL')
             ->where(
                 'TIMESTAMPDIFF(SECOND, t.fecha_creacion, ' . $db->escape($ahora) . ') * 100 >= '
-                . $porciento . ' * TIMESTAMPDIFF(SECOND, t.fecha_creacion, t.fecha_vencimiento_sla)',
+                . 'COALESCE(t.sla_aviso_porcentaje, ' . $porciento . ') * TIMESTAMPDIFF(SECOND, t.fecha_creacion, t.fecha_vencimiento_sla)',
                 null,
                 false
             )
