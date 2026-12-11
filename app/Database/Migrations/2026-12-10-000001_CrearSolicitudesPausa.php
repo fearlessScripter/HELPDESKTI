@@ -78,11 +78,16 @@ class CrearSolicitudesPausa extends Migration
         $this->forge->addKey('id_solicitud', true);
         $this->forge->addKey(['id_ticket', 'estado'], false, false, 'idx_pausas_ticket_estado');
         $this->forge->addKey('estado', false, false, 'idx_pausas_estado');
+
+        // En CodeIgniter 4.7.3 addForeignKey recibe primero la acción de UPDATE
+        // y después la de DELETE. Se usa este orden para que las solicitudes
+        // conserven su trazabilidad: si se elimina el administrador o la espera,
+        // la solicitud queda con id_admin/id_espera en NULL en vez de borrarse.
         $this->forge->addForeignKey('id_ticket', 'tickets', 'id_ticket', 'CASCADE', 'CASCADE');
-        $this->forge->addForeignKey('id_tecnico', 'usuarios', 'id_usuario', 'CASCADE', 'RESTRICT');
-        $this->forge->addForeignKey('id_motivo', 'motivos_espera', 'id_motivo', 'RESTRICT', 'CASCADE');
-        $this->forge->addForeignKey('id_admin', 'usuarios', 'id_usuario', 'SET NULL', 'CASCADE');
-        $this->forge->addForeignKey('id_espera', 'ticket_esperas', 'id_espera', 'SET NULL', 'CASCADE');
+        $this->forge->addForeignKey('id_tecnico', 'usuarios', 'id_usuario', 'RESTRICT', 'CASCADE');
+        $this->forge->addForeignKey('id_motivo', 'motivos_espera', 'id_motivo', 'CASCADE', 'RESTRICT');
+        $this->forge->addForeignKey('id_admin', 'usuarios', 'id_usuario', 'CASCADE', 'SET NULL');
+        $this->forge->addForeignKey('id_espera', 'ticket_esperas', 'id_espera', 'CASCADE', 'SET NULL');
         $this->forge->createTable('ticket_pausas_solicitudes', true);
     }
 
