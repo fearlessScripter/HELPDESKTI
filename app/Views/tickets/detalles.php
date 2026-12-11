@@ -48,7 +48,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                             <i class="bi bi-pause-circle me-1"></i>En espera
                                         </span>
                                     <?php endif; ?>
-                                    <?php if (!empty($solicitudPausa)): ?>
+                                    <?php if (!empty($solicitudPausa) && ($rol ?? '') !== 'Solicitante'): ?>
                                         <span class="badge bg-warning text-dark fs-6 ms-1">
                                             <i class="bi bi-hourglass-split me-1"></i>Pausa solicitada
                                         </span>
@@ -112,12 +112,23 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                             <?php if (!empty($historial)): ?>
                                 <div class="timeline">
                                     <?php foreach ($historial as $h): ?>
+                                    <?php
+                                        $accionHistorial = (string)$h['accion'];
+                                        // Los eventos internos de nivel/OLA no se muestran al solicitante.
+                                        if ($esSolicitante && mb_stripos($accionHistorial, 'Atención por nivel') !== false) {
+                                            continue;
+                                        }
+                                        $descripcionHistorial = (string)$h['descripcion'];
+                                        if ($esSolicitante && $accionHistorial === 'Ticket Creado') {
+                                            $descripcionHistorial = 'Ticket registrado. Estado inicial: Pendiente.';
+                                        }
+                                    ?>
                                     <div class="timeline-item">
                                         <div class="d-flex justify-content-between align-items-center">
-                                            <strong><?= esc($h['accion']) ?></strong>
+                                            <strong><?= esc($accionHistorial) ?></strong>
                                             <small class="text-muted"><?= esc(fecha_hora($h['fecha_registro'])) ?></small>
                                         </div>
-                                        <p class="mb-1 text-secondary small descripcion-historial"><?= esc($descripcionVisible((string)$h['descripcion'])) ?></p>
+                                        <p class="mb-1 text-secondary small descripcion-historial"><?= esc($descripcionVisible($descripcionHistorial)) ?></p>
                                         <small class="text-muted">Por: <?= esc(nombre_con_rol($h['usuario_nombre'], $h['usuario_rol'])) ?></small>
                                     </div>
                                     <?php endforeach; ?>
@@ -482,7 +493,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                                 <span class="badge bg-primary">N<?= $nivelOla ?></span>
                                                 <span id="olaRestante">
                                                     <?php if ($venceOla === false): ?>
-                                                        <strong class="text-warning-emphasis">OLA pendiente de configuración</strong>
+                                                        <strong class="text-warning-emphasis">OLA no aplica (sin plazo configurado)</strong>
                                                     <?php elseif ($ahoraOla > $venceOla): ?>
                                                         <strong class="text-danger">OLA vencido hace <?= formato_minutos((int)floor(($ahoraOla - $venceOla) / 60)) ?></strong>
                                                     <?php else: ?>
@@ -538,7 +549,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                                     <?php
                                                         $venceV = !empty($v['fecha_vencimiento_ola']) ? strtotime((string)$v['fecha_vencimiento_ola']) : false;
                                                         if (($v['minutos_ola'] ?? null) === null) {
-                                                            $estadoV = ['Sin OLA', 'bg-secondary'];
+                                                            $estadoV = ['No aplica', 'bg-secondary'];
                                                         } elseif (!empty($v['fecha_fin'])) {
                                                             $estadoV = (int)($v['cumplido'] ?? 0) === 1
                                                                 ? ['Cumplida', 'bg-success']
@@ -563,7 +574,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                                                 <div class="text-nowrap"><?= formato_minutos((int)$v['minutos_ola']) ?></div>
                                                                 <div class="text-muted text-nowrap" title="<?= esc($venceTexto['larga']) ?>"><?= esc($venceTexto['corta']) ?></div>
                                                             <?php else: ?>
-                                                                <span class="text-muted">Pendiente</span>
+                                                                <span class="text-muted">No aplica</span>
                                                             <?php endif; ?>
                                                         </td>
                                                         <td class="small">

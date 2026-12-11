@@ -20,6 +20,12 @@ $vigenteDesde = $esEdicion ? ($politica['vigente_desde'] ?? '') : date('Y-m-d');
 $vigenteHasta = $esEdicion ? ($politica['vigente_hasta'] ?? '') : '';
 $activo       = $esEdicion ? (int)$politica['activo'] === 1 : true;
 ?>
+<div class="alert alert-info d-flex gap-2 py-2 small">
+    <i class="bi bi-info-circle-fill"></i>
+    <div>
+        Los cambios se aplican a <strong>tickets nuevos</strong>. Los tickets existentes conservan su SLA, su OLA y sus fechas.
+    </div>
+</div>
 <div class="row g-3">
     <div class="col-md-8">
         <label class="form-label fw-semibold" for="<?= esc($idPrefijo) ?>_nombre">Nombre <span class="text-danger">*</span></label>

@@ -391,11 +391,39 @@ class ReporteModel
         $conteos = array_column($this->aplicarFiltros($b, $f)->get()->getResultArray(), 'total', 'id_prioridad');
 
         $prioridades = $this->db->table('prioridades')->orderBy('id_prioridad', 'DESC')->get()->getResultArray();
+        $slaEfectivo = $this->slaEfectivoPorPrioridad($f);
+
         return array_map(static fn ($p) => [
             'nombre' => $p['nombre'],
-            'sla'    => (int)$p['tiempo_sla_minutos'],
+            'sla'    => $slaEfectivo[(int)$p['id_prioridad']] ?? (int)$p['tiempo_sla_minutos'],
             'total'  => (int)($conteos[$p['id_prioridad']] ?? 0),
         ], $prioridades);
+    }
+
+    /**
+     * SLA de resolución de la política vigente para el alcance del reporte.
+     * Si no hay política aplicable, se devuelve vacío y el llamador usa el
+     * catálogo heredado como respaldo.
+     *
+     * @return array<int, int> id_prioridad => minutos de resolución
+     */
+    private function slaEfectivoPorPrioridad(array $f): array
+    {
+        $fecha  = !empty($f['hasta']) ? (string)$f['hasta'] : date('Y-m-d');
+        $idArea = !empty($f['id_area']) ? (int)$f['id_area'] : null;
+
+        $politica = (new \App\Models\SlaPoliticaModel())->vigenteParaArea($idArea, $fecha);
+        if ($politica === null) {
+            return [];
+        }
+
+        $reglas = (new \App\Models\SlaPoliticaReglaModel())->porPolitica((int)$politica['id_politica']);
+        $salida = [];
+        foreach ($reglas as $idPrioridad => $regla) {
+            $salida[(int)$idPrioridad] = (int)$regla['minutos_resolucion'];
+        }
+
+        return $salida;
     }
 
     /**

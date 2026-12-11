@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Models\AreaModel;
+use App\Models\ConfiguracionHistorialModel;
 use App\Models\ConfiguracionModel;
 use App\Models\MotivoEsperaModel;
 use App\Models\PrioridadModel;
@@ -106,6 +107,241 @@ class Configuracion extends BaseController
         return true;
     }
 
+    /**
+     * ¿Queda otra política activa y vigente distinta de la indicada?
+     * Se usa para no dejar el sistema sin ninguna política que aplicar.
+     */
+    private function hayOtraPoliticaVigente(int $excluirId): bool
+    {
+        $hoy = date('Y-m-d');
+
+        return (new SlaPoliticaModel())
+            ->where('activo', 1)
+            ->where('id_politica !=', $excluirId)
+            ->where('vigente_desde <=', $hoy)
+            ->groupStart()
+                ->where('vigente_hasta IS NULL', null, false)
+                ->orWhere('vigente_hasta >=', $hoy)
+            ->groupEnd()
+            ->countAllResults() > 0;
+    }
+
+    /**
+     * Registra un cambio de configuración en la bitácora.
+     *
+     * @param mixed $anterior
+     * @param mixed $nuevo
+     */
+    private function registrarHistorial(
+        string $entidad,
+        ?int $idEntidad,
+        string $accion,
+        ?string $campo,
+        $anterior,
+        $nuevo,
+        ?string $detalle = null
+    ): void {
+        (new ConfiguracionHistorialModel())->registrar(
+            (int)session()->get('id_usuario'),
+            $entidad,
+            $idEntidad,
+            $accion,
+            $campo,
+            $anterior,
+            $nuevo,
+            $detalle
+        );
+    }
+
+    /**
+     * Bitácora con el diff ya calculado para mostrarlo legible en la vista.
+     */
+    private function historialConfiguracion(): array
+    {
+        $filas = (new ConfiguracionHistorialModel())->ultimos(100);
+        foreach ($filas as &$fila) {
+            $fila['cambios'] = $this->cambiosBitacora($fila);
+        }
+        unset($fila);
+
+        return $filas;
+    }
+
+    /**
+     * Lista de cambios [campo, antes, después] a partir del snapshot guardado.
+     */
+    private function cambiosBitacora(array $fila): array
+    {
+        $entidad = (string)($fila['entidad'] ?? '');
+        $campo   = trim((string)($fila['campo'] ?? ''));
+        $antes   = json_decode((string)($fila['valor_anterior'] ?? ''), true);
+        $despues = json_decode((string)($fila['valor_nuevo'] ?? ''), true);
+
+        if ($entidad === 'politica' && (is_array($antes) || is_array($despues))) {
+            return $this->cambiosPolitica(is_array($antes) ? $antes : [], is_array($despues) ? $despues : []);
+        }
+
+        if (($entidad === 'area' || $entidad === 'motivo') && (is_array($antes) || is_array($despues))) {
+            return $this->cambiosSimples(is_array($antes) ? $antes : [], is_array($despues) ? $despues : []);
+        }
+
+        // Parámetros y activaciones/desactivaciones: campo simple.
+        return [[
+            'campo'   => $this->etiquetaBitacora($campo),
+            'antes'   => $this->valorBitacora($fila['valor_anterior'] ?? null),
+            'despues' => $this->valorBitacora($fila['valor_nuevo'] ?? null),
+        ]];
+    }
+
+    /**
+     * @return list<array{campo:string, antes:string, despues:string}>
+     */
+    private function cambiosPolitica(array $antes, array $despues): array
+    {
+        $cambios = [];
+        $agregar = function (string $campo, $a, $d) use (&$cambios): void {
+            $textoA = $this->valorBitacora($a);
+            $textoD = $this->valorBitacora($d);
+            if ($textoA !== $textoD) {
+                $cambios[] = ['campo' => $campo, 'antes' => $textoA, 'despues' => $textoD];
+            }
+        };
+
+        $agregar('Nombre', $antes['nombre'] ?? null, $despues['nombre'] ?? null);
+        $agregar('Vigente desde', $antes['vigente_desde'] ?? null, $despues['vigente_desde'] ?? null);
+        $agregar('Vigente hasta', $antes['vigente_hasta'] ?? null, $despues['vigente_hasta'] ?? null);
+        $agregar('Activa', $this->estadoPoliticaBitacora($antes['activo'] ?? 0), $this->estadoPoliticaBitacora($despues['activo'] ?? 0));
+
+        $nombres       = [1 => 'Baja', 2 => 'Media', 3 => 'Alta', 4 => 'Urgente'];
+        $reglasAntes   = is_array($antes['reglas'] ?? null) ? $antes['reglas'] : [];
+        $reglasDespues = is_array($despues['reglas'] ?? null) ? $despues['reglas'] : [];
+        $ids           = array_unique(array_merge(array_keys($reglasAntes), array_keys($reglasDespues)));
+        sort($ids);
+
+        foreach ($ids as $id) {
+            $a      = $reglasAntes[$id] ?? [];
+            $d      = $reglasDespues[$id] ?? [];
+            $nombre = $nombres[(int)$id] ?? ('Prioridad ' . (int)$id);
+
+            $agregar($nombre . ' · respuesta', $this->minutosBitacora($a['minutos_respuesta'] ?? null), $this->minutosBitacora($d['minutos_respuesta'] ?? null));
+            $agregar($nombre . ' · resolución', $this->minutosBitacora($a['minutos_resolucion'] ?? null), $this->minutosBitacora($d['minutos_resolucion'] ?? null));
+
+            foreach ([1, 2, 3] as $nivel) {
+                $clave = 'minutos_ola_n' . $nivel;
+                $agregar(
+                    $nombre . ' · OLA N' . $nivel,
+                    $this->minutosOlaBitacora($a[$clave] ?? null),
+                    $this->minutosOlaBitacora($d[$clave] ?? null)
+                );
+            }
+        }
+
+        return $cambios;
+    }
+
+    /**
+     * @return list<array{campo:string, antes:string, despues:string}>
+     */
+    private function cambiosSimples(array $antes, array $despues): array
+    {
+        $ignorar = [
+            'id_politica', 'id_area', 'id_motivo', 'id_usuario_creacion',
+            'fecha_creacion', 'fecha_actualizacion', 'es_sistema', 'pausar_en_espera',
+        ];
+
+        $claves = array_unique(array_merge(array_keys($antes), array_keys($despues)));
+        sort($claves);
+
+        $cambios = [];
+        foreach ($claves as $clave) {
+            if (in_array($clave, $ignorar, true)) {
+                continue;
+            }
+            $a = array_key_exists($clave, $antes) ? $antes[$clave] : null;
+            $d = array_key_exists($clave, $despues) ? $despues[$clave] : null;
+            if ($this->valorCampoBitacora((string)$clave, $a) === $this->valorCampoBitacora((string)$clave, $d)) {
+                continue;
+            }
+            $cambios[] = [
+                'campo'   => $this->etiquetaBitacora((string)$clave),
+                'antes'   => $this->valorCampoBitacora((string)$clave, $a),
+                'despues' => $this->valorCampoBitacora((string)$clave, $d),
+            ];
+        }
+
+        return $cambios;
+    }
+
+    /** @param mixed $valor */
+    private function valorBitacora($valor): string
+    {
+        if ($valor === null || $valor === '') {
+            return '—';
+        }
+        if (is_bool($valor)) {
+            return $valor ? '1' : '0';
+        }
+        if (is_array($valor) || is_object($valor)) {
+            return json_encode($valor, JSON_UNESCAPED_UNICODE);
+        }
+
+        return (string)$valor;
+    }
+
+    /** @param mixed $valor */
+    private function valorCampoBitacora(string $clave, $valor): string
+    {
+        if ($clave === 'activo') {
+            return (int)$valor === 1 ? 'Sí' : 'No';
+        }
+        if ($clave === 'estado') {
+            return (string)$valor === 'activo' ? 'Activo' : 'Inactivo';
+        }
+
+        return $this->valorBitacora($valor);
+    }
+
+    /** @param mixed $valor */
+    private function estadoPoliticaBitacora($valor): string
+    {
+        return (int)$valor === 1 ? 'Activa' : 'Inactiva';
+    }
+
+    /** @param mixed $valor */
+    private function minutosBitacora($valor): string
+    {
+        if ($valor === null || $valor === '') {
+            return '—';
+        }
+
+        return formato_minutos((int)$valor);
+    }
+
+    /** @param mixed $valor */
+    private function minutosOlaBitacora($valor): string
+    {
+        if ($valor === null || $valor === '' || (int)$valor <= 0) {
+            return 'No aplica';
+        }
+
+        return formato_minutos((int)$valor);
+    }
+
+    private function etiquetaBitacora(string $campo): string
+    {
+        return [
+            'nombre'                 => 'Nombre',
+            'puntuacion'             => 'Puntuación',
+            'estado'                 => 'Estado',
+            'orden'                  => 'Orden',
+            'activo'                 => 'Activo',
+            'reportes.meta_sla'      => 'Meta de cumplimiento SLA',
+            'reportes.meta_ola'      => 'Meta de cumplimiento OLA',
+            'sla.aviso_porcentaje'   => 'Aviso SLA por vencer',
+            'ola.aviso_porcentaje'   => 'Aviso OLA por vencer',
+        ][$campo] ?? ucfirst(str_replace(['_', '.'], ' ', $campo));
+    }
+
     public function index()
     {
         if ($r = $this->soloAdmin()) return $r;
@@ -139,6 +375,8 @@ class Configuracion extends BaseController
             'maxHoras'   => self::MAX_HORAS,
             // Valores técnicos del modelo de niveles, solo para mostrarlos en modo lectura.
             'enrutamiento' => config(Enrutamiento::class),
+            // Bitácora de los últimos cambios de configuración.
+            'historialConfig' => $this->historialConfiguracion(),
         ]);
     }
 
@@ -165,10 +403,29 @@ class Configuracion extends BaseController
         }
 
         $config = new ConfiguracionModel();
+        $antes = [
+            'reportes.meta_sla'       => $config->entero('reportes.meta_sla', 90),
+            'reportes.meta_ola'       => $config->entero('reportes.meta_ola', 90),
+            'sla.aviso_porcentaje'    => $config->entero('sla.aviso_porcentaje', 75),
+            'ola.aviso_porcentaje'    => $config->entero('ola.aviso_porcentaje', (int)config(Enrutamiento::class)->olaAvisoPorcentaje),
+        ];
+
         $config->actualizarValor('reportes.meta_sla', (string)$metaSla, 'reportes', 'Meta de cumplimiento del SLA (%)');
         $config->actualizarValor('reportes.meta_ola', (string)$metaOla, 'reportes', 'Meta de cumplimiento del OLA (%)');
         $config->actualizarValor('sla.aviso_porcentaje', (string)$avisoSla, 'sla', 'Porcentaje del plazo consumido para avisar "SLA por vencer"');
         $config->actualizarValor('ola.aviso_porcentaje', (string)$avisoOla, 'sla', 'Porcentaje del OLA consumido para avisar "OLA por vencer"');
+
+        $nuevos = [
+            'reportes.meta_sla'       => $metaSla,
+            'reportes.meta_ola'       => $metaOla,
+            'sla.aviso_porcentaje'    => $avisoSla,
+            'ola.aviso_porcentaje'    => $avisoOla,
+        ];
+        foreach ($nuevos as $clave => $valor) {
+            if ((int)$antes[$clave] !== (int)$valor) {
+                $this->registrarHistorial('parametro', null, 'editar', $clave, $antes[$clave], $valor, 'Parámetro general');
+            }
+        }
 
         session()->setFlashdata('success', 'Parámetros actualizados correctamente.');
         return redirect()->to('/configuracion');
@@ -235,6 +492,24 @@ class Configuracion extends BaseController
             }
         }
 
+        // No se puede dejar el sistema sin ninguna política vigente: una edición
+        // que desactive la última (o la deje fuera de fecha) rompería el SLA.
+        if ($idPolitica > 0) {
+            $actualGuard = (new SlaPoliticaModel())->find($idPolitica);
+            $nuevaVigencia = [
+                'activo'        => $activo,
+                'vigente_desde' => $desde,
+                'vigente_hasta' => $hasta,
+            ];
+            if ($actualGuard !== null
+                && $this->estaVigente($actualGuard)
+                && !$this->estaVigente($nuevaVigencia)
+                && !$this->hayOtraPoliticaVigente($idPolitica)) {
+                session()->setFlashdata('error', 'No puedes dejar el sistema sin una política vigente. Activa o crea otra antes de desactivar esta o cambiar su vigencia.');
+                return redirect()->to('/configuracion');
+            }
+        }
+
         // Reglas: deben existir para todas las prioridades del catálogo.
         $prioridades = (new PrioridadModel())->findAll();
         if (!is_array($reglasPost) || $prioridades === []) {
@@ -296,7 +571,16 @@ class Configuracion extends BaseController
             ];
         }
 
-        $modelo = new SlaPoliticaModel();
+        $modelo      = new SlaPoliticaModel();
+        $reglasModel = new SlaPoliticaReglaModel();
+        $antesPolitica = null;
+        if ($idPolitica > 0) {
+            $antesPolitica = $modelo->find($idPolitica);
+            if ($antesPolitica !== null) {
+                $antesPolitica['reglas'] = $reglasModel->porPolitica($idPolitica);
+            }
+        }
+
         $datos  = [
             'nombre'           => $nombre,
             'id_area'          => $idArea,
@@ -336,7 +620,6 @@ class Configuracion extends BaseController
                 $idPolitica = (int)$nuevoId;
             }
 
-            $reglasModel = new SlaPoliticaReglaModel();
             $reglasModel->where('id_politica', $idPolitica)->delete();
             foreach ($reglas as &$regla) {
                 $regla['id_politica'] = $idPolitica;
@@ -354,6 +637,20 @@ class Configuracion extends BaseController
             return redirect()->to('/configuracion');
         }
 
+        $despuesPolitica = $modelo->find($idPolitica);
+        if ($despuesPolitica !== null) {
+            $despuesPolitica['reglas'] = $reglasModel->porPolitica($idPolitica);
+        }
+        $this->registrarHistorial(
+            'politica',
+            $idPolitica,
+            $antesPolitica === null ? 'crear' : 'editar',
+            $antesPolitica === null ? null : 'politica',
+            $antesPolitica,
+            $despuesPolitica,
+            $nombre
+        );
+
         session()->setFlashdata('success', 'Política de SLA/OLA guardada. Los tickets nuevos conservan su configuración original; los históricos no se modifican.');
         return redirect()->to('/configuracion');
     }
@@ -365,13 +662,30 @@ class Configuracion extends BaseController
         $id     = (int)$this->request->getPost('id_politica');
         $activo = (int)$this->request->getPost('activo') === 1 ? 1 : 0;
         $modelo = new SlaPoliticaModel();
+        $actual = $modelo->find($id);
 
-        if ($modelo->find($id) === null) {
+        if ($actual === null) {
             session()->setFlashdata('error', 'La política indicada no existe.');
             return redirect()->to('/configuracion');
         }
 
+        // Nunca dejar el sistema sin una política activa y vigente.
+        if ($activo === 0 && $this->estaVigente($actual) && !$this->hayOtraPoliticaVigente($id)) {
+            session()->setFlashdata('error', 'No puedes desactivar la última política vigente. Activa o crea otra antes.');
+            return redirect()->to('/configuracion');
+        }
+
         $modelo->update($id, ['activo' => $activo, 'fecha_actualizacion' => date('Y-m-d H:i:s')]);
+        $this->registrarHistorial(
+            'politica',
+            $id,
+            $activo ? 'activar' : 'desactivar',
+            'activo',
+            (int)$actual['activo'],
+            $activo,
+            $actual['nombre'] ?? null
+        );
+
         session()->setFlashdata('success', $activo ? 'Política activada.' : 'Política desactivada. Los tickets existentes no se ven afectados.');
         return redirect()->to('/configuracion');
     }
@@ -407,6 +721,7 @@ class Configuracion extends BaseController
             return redirect()->to('/configuracion#tab-areas');
         }
 
+        $antesArea = null;
         if ($id > 0) {
             $actual = $modelo->find($id);
             if ($actual === null) {
@@ -418,10 +733,21 @@ class Configuracion extends BaseController
                 session()->setFlashdata('error', 'No puedes desactivar la última área activa: los solicitantes no podrían crear tickets.');
                 return redirect()->to('/configuracion#tab-areas');
             }
+            $antesArea = $actual;
             $modelo->update($id, ['nombre' => $nombre, 'puntuacion' => $puntuacion, 'estado' => $estado]);
         } else {
-            $modelo->insert(['nombre' => $nombre, 'puntuacion' => $puntuacion, 'estado' => $estado]);
+            $id = (int)$modelo->insert(['nombre' => $nombre, 'puntuacion' => $puntuacion, 'estado' => $estado]);
         }
+
+        $this->registrarHistorial(
+            'area',
+            $id,
+            $antesArea === null ? 'crear' : 'editar',
+            $antesArea === null ? null : 'area',
+            $antesArea,
+            $modelo->find($id),
+            $nombre
+        );
 
         session()->setFlashdata('success', 'Área guardada. La puntuación se usará en la prioridad de los tickets nuevos.');
         return redirect()->to('/configuracion#tab-areas');
@@ -447,6 +773,16 @@ class Configuracion extends BaseController
         }
 
         $modelo->update($id, ['estado' => $nuevo]);
+        $this->registrarHistorial(
+            'area',
+            $id,
+            $nuevo === 'activo' ? 'activar' : 'desactivar',
+            'estado',
+            $area['estado'],
+            $nuevo,
+            $area['nombre'] ?? null
+        );
+
         session()->setFlashdata('success', $nuevo === 'activo'
             ? 'Área activada.'
             : 'Área desactivada. Los tickets y políticas históricas se conservan.');
@@ -478,6 +814,7 @@ class Configuracion extends BaseController
             return redirect()->to('/configuracion');
         }
 
+        $antesMotivo = null;
         if ($id > 0) {
             $actual = $modelo->find($id);
             if ($actual === null) {
@@ -488,10 +825,21 @@ class Configuracion extends BaseController
                 session()->setFlashdata('error', 'El motivo de sistema (proveedor) no se edita ni se desactiva.');
                 return redirect()->to('/configuracion');
             }
+            $antesMotivo = $actual;
             $modelo->update($id, ['nombre' => $nombre, 'orden' => $orden, 'activo' => $activo]);
         } else {
-            $modelo->insert(['nombre' => $nombre, 'orden' => $orden, 'activo' => $activo, 'es_sistema' => 0]);
+            $id = (int)$modelo->insert(['nombre' => $nombre, 'orden' => $orden, 'activo' => $activo, 'es_sistema' => 0]);
         }
+
+        $this->registrarHistorial(
+            'motivo',
+            $id,
+            $antesMotivo === null ? 'crear' : 'editar',
+            $antesMotivo === null ? null : 'motivo',
+            $antesMotivo,
+            $modelo->find($id),
+            $nombre
+        );
 
         session()->setFlashdata('success', 'Motivo de espera guardado.');
         return redirect()->to('/configuracion');
@@ -516,6 +864,16 @@ class Configuracion extends BaseController
         }
 
         $modelo->update($id, ['activo' => $activo]);
+        $this->registrarHistorial(
+            'motivo',
+            $id,
+            $activo ? 'activar' : 'desactivar',
+            'activo',
+            (int)$motivo['activo'],
+            $activo,
+            $motivo['nombre'] ?? null
+        );
+
         session()->setFlashdata('success', $activo ? 'Motivo activado.' : 'Motivo desactivado. Los registros históricos se conservan.');
         return redirect()->to('/configuracion');
     }

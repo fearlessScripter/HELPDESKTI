@@ -28,6 +28,8 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
         line-height: 1.1;
     }
     .reglas-politica .regla-valor { text-align: left; }
+    /* Bitácora: JSON original con scroll y saltos de línea */
+    .bitacora-json { max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 </style>
 <?= $this->endSection() ?>
 
@@ -54,6 +56,11 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
             <li class="nav-item" role="presentation">
                 <button class="nav-link fw-semibold" id="tab-motivos-btn" data-bs-toggle="tab" data-bs-target="#tab-motivos" type="button" role="tab">
                     <i class="bi bi-hourglass-split me-1"></i> Motivos de espera
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link fw-semibold" id="tab-bitacora-btn" data-bs-toggle="tab" data-bs-target="#tab-bitacora" type="button" role="tab">
+                    <i class="bi bi-journal-text me-1"></i> Bitácora
                 </button>
             </li>
         </ul>
@@ -438,12 +445,145 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                 </div>
             </div>
         </div>
+
+        <!-- ── Bitácora de cambios de configuración ──────────────────────── -->
+        <div class="tab-pane fade" id="tab-bitacora" role="tabpanel">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body">
+                    <div class="mb-3">
+                        <h5 class="fw-bold mb-1">Bitácora de cambios</h5>
+                        <p class="text-muted small mb-0">
+                            Quién cambió qué y cuándo. Se conservan los 100 movimientos más recientes.
+                        </p>
+                    </div>
+
+                    <?php
+                    $resumenCambios = static function (array $cambios): string {
+                        if ($cambios === []) {
+                            return '—';
+                        }
+                        $primero = $cambios[0];
+                        $texto   = $primero['campo'] . ': ' . $primero['antes'] . ' → ' . $primero['despues'];
+                        $extra   = count($cambios) - 1;
+                        if ($extra > 0) {
+                            $texto .= ' (+' . $extra . ' más)';
+                        }
+
+                        return $texto;
+                    };
+                    $badgeAccion = static function (string $accion): string {
+                        $clase = match ($accion) {
+                            'crear'      => 'bg-success',
+                            'editar'     => 'bg-primary',
+                            'activar'    => 'bg-info text-dark',
+                            'desactivar' => 'bg-secondary',
+                            default      => 'bg-light text-dark',
+                        };
+                        return '<span class="badge ' . $clase . '">' . esc($accion) . '</span>';
+                    };
+                    ?>
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width: 9rem;">Fecha</th>
+                                    <th>Usuario</th>
+                                    <th>Entidad</th>
+                                    <th>Acción</th>
+                                    <th>Cambios</th>
+                                    <th>Detalle</th>
+                                    <th class="text-end">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php if (!empty($historialConfig)): ?>
+                                    <?php foreach ($historialConfig as $hc): ?>
+                                    <tr>
+                                        <td class="small text-nowrap"><?= esc(fecha_hora($hc['fecha'])) ?></td>
+                                        <td class="small"><?= esc($hc['usuario_nombre'] ?? 'Sistema') ?></td>
+                                        <td class="small">
+                                            <?= esc(ucfirst((string)$hc['entidad'])) ?>
+                                            <?php if (!empty($hc['id_entidad'])): ?>
+                                                <span class="text-muted">#<?= (int)$hc['id_entidad'] ?></span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td><?= $badgeAccion((string)$hc['accion']) ?></td>
+                                        <td class="small"><?= esc($resumenCambios($hc['cambios'] ?? [])) ?></td>
+                                        <td class="small"><?= esc((string)($hc['detalle'] ?? '—')) ?></td>
+                                        <td class="text-end">
+                                            <button type="button" class="btn btn-sm btn-outline-primary btn-ver-bitacora"
+                                                    data-bs-toggle="modal" data-bs-target="#modalBitacoraDetalle"
+                                                    data-entidad="<?= esc(ucfirst((string)$hc['entidad']) . (!empty($hc['id_entidad']) ? ' #' . (int)$hc['id_entidad'] : '')) ?>"
+                                                    data-accion="<?= esc((string)$hc['accion']) ?>"
+                                                    data-usuario="<?= esc($hc['usuario_nombre'] ?? 'Sistema') ?>"
+                                                    data-fecha="<?= esc(fecha_hora($hc['fecha'])) ?>"
+                                                    data-detalle="<?= esc((string)($hc['detalle'] ?? '')) ?>"
+                                                    data-cambios="<?= esc(json_encode($hc['cambios'] ?? [], JSON_UNESCAPED_UNICODE)) ?>"
+                                                    data-antes="<?= esc((string)($hc['valor_anterior'] ?? '')) ?>"
+                                                    data-despues="<?= esc((string)($hc['valor_nuevo'] ?? '')) ?>">
+                                                <i class="bi bi-eye"></i> Ver
+                                            </button>
+                                        </td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                <?php else: ?>
+                                    <tr><td colspan="7" class="text-center text-muted py-4">Todavía no hay cambios registrados.</td></tr>
+                                <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 
 <?= $this->endSection() ?>
 
 <?= $this->section('modales') ?>
+
+<!-- Modal Detalle de Bitácora -->
+<div class="modal fade" id="modalBitacoraDetalle" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold">Detalle del cambio</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3" id="bitacoraMeta"></p>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width: 40%;">Campo</th>
+                                <th>Antes</th>
+                                <th>Después</th>
+                            </tr>
+                        </thead>
+                        <tbody id="bitacoraCambios"></tbody>
+                    </table>
+                </div>
+                <details class="mt-3">
+                    <summary class="small text-muted" style="cursor: pointer;">Ver JSON original</summary>
+                    <div class="row g-2 mt-1">
+                        <div class="col-md-6">
+                            <div class="small fw-semibold">Antes</div>
+                            <pre class="small bg-light p-2 rounded mb-0 bitacora-json" id="bitacoraAntes"></pre>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="small fw-semibold">Después</div>
+                            <pre class="small bg-light p-2 rounded mb-0 bitacora-json" id="bitacoraDespues"></pre>
+                        </div>
+                    </div>
+                </details>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+            </div>
+        </div>
+    </div>
+</div>
 
 <!-- Modal Nueva política -->
 <div class="modal fade" id="modalNuevaPolitica" tabindex="-1" aria-hidden="true">
@@ -638,6 +778,75 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
     if (!hash) return;
     var trigger = document.querySelector('[data-bs-target="' + hash + '"]');
     if (trigger) new bootstrap.Tab(trigger).show();
+})();
+
+// Bitácora: arma el detalle del cambio en el modal.
+(function () {
+    var modal = document.getElementById('modalBitacoraDetalle');
+    if (!modal) return;
+
+    var meta       = document.getElementById('bitacoraMeta');
+    var tbody      = document.getElementById('bitacoraCambios');
+    var preAntes   = document.getElementById('bitacoraAntes');
+    var preDespues = document.getElementById('bitacoraDespues');
+
+    var pretty = function (texto) {
+        if (!texto) return '—';
+        try {
+            return JSON.stringify(JSON.parse(texto), null, 2);
+        } catch (err) {
+            return texto;
+        }
+    };
+
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest('.btn-ver-bitacora');
+        if (!btn) return;
+
+        var entidad = btn.dataset.entidad || '';
+        var accion  = btn.dataset.accion || '';
+        var usuario = btn.dataset.usuario || '';
+        var fecha   = btn.dataset.fecha || '';
+        var detalle = btn.dataset.detalle || '';
+
+        meta.textContent = [entidad, accion, usuario, fecha, detalle].filter(Boolean).join(' · ');
+
+        var cambios = [];
+        try {
+            cambios = JSON.parse(btn.dataset.cambios || '[]');
+        } catch (err) {
+            cambios = [];
+        }
+
+        tbody.innerHTML = '';
+        if (!cambios.length) {
+            tbody.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-3">Sin cambios detallados. Revisa el JSON original.</td></tr>';
+        } else {
+            cambios.forEach(function (c) {
+                var tr = document.createElement('tr');
+
+                var tdCampo = document.createElement('td');
+                tdCampo.className = 'small fw-semibold';
+                tdCampo.textContent = c.campo;
+
+                var tdAntes = document.createElement('td');
+                tdAntes.className = 'small';
+                tdAntes.textContent = c.antes;
+
+                var tdDespues = document.createElement('td');
+                tdDespues.className = 'small';
+                tdDespues.textContent = c.despues;
+
+                tr.appendChild(tdCampo);
+                tr.appendChild(tdAntes);
+                tr.appendChild(tdDespues);
+                tbody.appendChild(tr);
+            });
+        }
+
+        preAntes.textContent   = pretty(btn.dataset.antes || '');
+        preDespues.textContent = pretty(btn.dataset.despues || '');
+    });
 })();
 </script>
 <?= $this->endSection() ?>

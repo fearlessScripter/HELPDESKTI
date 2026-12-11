@@ -129,7 +129,7 @@ class OlaVisitas
                     $detalle .= ' Vence: ' . $efectiva . '.';
                 }
             } else {
-                $detalle .= ' Sin OLA configurado en la política para este nivel (pendiente de definición).';
+                $detalle .= ' OLA no aplica: la política no definió un plazo para este nivel.';
             }
             $this->historial->registrarAccion($idTicket, $idUsuario, 'Atención por nivel iniciada', $detalle);
         }
