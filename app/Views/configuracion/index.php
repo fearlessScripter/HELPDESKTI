@@ -18,8 +18,16 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
     /* Mismo dorado del rol Administrador para el peso máximo de un área */
     .badge-peso-alto { background-color: #A77D32; color: #fff; }
     /* Reglas por prioridad: etiqueta y plazos en columnas alineadas */
-    .reglas-politica { display: grid; grid-template-columns: 5rem auto; gap: .15rem 1rem; width: max-content; margin-inline: auto; }
-    .reglas-politica .regla-valor { text-align: right; }
+    .reglas-politica { display: grid; grid-template-columns: 5rem auto; gap: .35rem 1rem; width: max-content; }
+    .reglas-politica > .badge {
+        justify-self: stretch;
+        align-self: center;
+        width: 100%;
+        padding: .32rem .5rem;
+        font-size: .7rem;
+        line-height: 1.1;
+    }
+    .reglas-politica .regla-valor { text-align: left; }
 </style>
 <?= $this->endSection() ?>
 
@@ -66,20 +74,25 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                     <form action="<?= base_url('/configuracion/actualizar') ?>" method="post">
                         <?= csrf_field() ?>
                         <div class="row g-4">
-                            <div class="col-md-4">
+                            <div class="col-md-3">
                                 <label class="form-label fw-semibold" for="meta_sla">Meta de cumplimiento SLA (%)</label>
                                 <input type="number" class="form-control" id="meta_sla" name="meta_sla" min="1" max="100" value="<?= (int)$metaSla ?>" required>
                                 <div class="form-text">Sobre el plazo de resolución de los tickets evaluados.</div>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-3">
                                 <label class="form-label fw-semibold" for="meta_ola">Meta de cumplimiento OLA (%)</label>
                                 <input type="number" class="form-control" id="meta_ola" name="meta_ola" min="1" max="100" value="<?= (int)$metaOla ?>" required>
                                 <div class="form-text">Sobre las atenciones por nivel cerradas o vencidas que tengan un plazo configurado.</div>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-3">
                                 <label class="form-label fw-semibold" for="aviso_sla">Aviso "SLA por vencer" (%)</label>
                                 <input type="number" class="form-control" id="aviso_sla" name="aviso_sla" min="1" max="99" value="<?= (int)$avisoSla ?>" required>
                                 <div class="form-text">Porcentaje del plazo consumido antes de avisar.</div>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold" for="aviso_ola">Aviso "OLA por vencer" (%)</label>
+                                <input type="number" class="form-control" id="aviso_ola" name="aviso_ola" min="1" max="99" value="<?= (int)$avisoOla ?>" required>
+                                <div class="form-text">Porcentaje del OLA de cada atención antes de avisar.</div>
                             </div>
                         </div>
                         <div class="mt-4">
@@ -188,7 +201,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                     <th>Alcance</th>
                                     <th class="text-center">Vigencia</th>
                                     <th class="text-center">Estado</th>
-                                    <th class="text-center">Reglas (SLA / OLA por nivel)</th>
+                                    <th class="text-start">Reglas (SLA / OLA por nivel)</th>
                                     <th class="text-end">Acciones</th>
                                 </tr>
                             </thead>
@@ -232,7 +245,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                                                 : 'pendiente');
                                                         }
                                                     ?>
-                                                    <span><?= esc($prioridad['nombre']) ?></span>
+                                                    <?= badge_prioridad($prioridad['nombre']) ?>
                                                     <span class="regla-valor">
                                                         <span class="text-nowrap">
                                                             <?= formato_minutos((int)$regla['minutos_respuesta']) ?>
@@ -448,6 +461,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                     'areas'       => $areas,
                     'prioridades' => $prioridades,
                     'idPrefijo'   => 'nueva',
+                    'maxHoras'    => $maxHoras,
                 ]) ?>
             </div>
             <div class="modal-footer">
@@ -476,6 +490,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                     'areas'       => $areas,
                     'prioridades' => $prioridades,
                     'idPrefijo'   => 'editar' . $idP,
+                    'maxHoras'    => $maxHoras,
                 ]) ?>
             </div>
             <div class="modal-footer">

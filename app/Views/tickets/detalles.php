@@ -427,7 +427,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                             <?php // Control de SLA (solo Técnico y Administrador)
                                   $sla = $verSla ? sla_estado($ticket) : null; ?>
                             <?php if ($sla !== null): ?>
-                                <?php $colorBarra = $sla['vencido'] ? 'bg-danger' : ($sla['porcentaje'] > 75 ? 'bg-warning' : 'bg-success'); ?>
+                                <?php $colorBarra = $sla['vencido'] ? 'bg-danger' : ($sla['porcentaje'] > (int)($ticket['sla_aviso_porcentaje'] ?? 75) ? 'bg-warning' : 'bg-success'); ?>
                                 <div class="mt-4 pt-3 border-top" id="slaControl"
                                      data-vence="<?= esc(strtotime($ticket['fecha_vencimiento_sla']) * 1000) ?>"
                                      data-creado="<?= esc(strtotime($ticket['fecha_creacion']) * 1000) ?>"
@@ -494,7 +494,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                         </div>
                                         <?php if ($venceOla !== false): ?>
                                             <div class="progress" style="height: 8px;">
-                                                <div class="progress-bar <?= $ahoraOla > $venceOla ? 'bg-danger' : ($pctOla > 75 ? 'bg-warning' : 'bg-success') ?>"
+                                                <div class="progress-bar <?= $ahoraOla > $venceOla ? 'bg-danger' : ($pctOla > (int)($visitaActual['aviso_porcentaje'] ?? 75) ? 'bg-warning' : 'bg-success') ?>"
                                                      id="olaBarra" role="progressbar" style="width: <?= $pctOla ?>%;"></div>
                                             </div>
                                             <div class="d-flex justify-content-between mt-1 small text-muted">
@@ -791,7 +791,8 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                 <?php endif; ?>
                                 <div class="mb-3">
                                     <label class="form-label fw-semibold" for="solucion_aplicada">Detalle la solución aplicada <span class="text-danger">*</span></label>
-                                    <textarea class="form-control" id="solucion_aplicada" name="solucion_aplicada" rows="4" placeholder="Ej: Se reemplazó el cable de red y se reconfiguró la IP estática del equipo..." required><?= esc($solucionProveedorSugerida) ?></textarea>
+                                    <textarea class="form-control" id="solucion_aplicada" name="solucion_aplicada" rows="4" minlength="20" maxlength="5000" placeholder="Ej: Se reemplazó el cable de red y se reconfiguró la IP estática del equipo..." required><?= esc($solucionProveedorSugerida) ?></textarea>
+                                    <div class="form-text">Entre 20 y 5000 caracteres.</div>
                                 </div>
                                 
                                 <div class="d-grid">

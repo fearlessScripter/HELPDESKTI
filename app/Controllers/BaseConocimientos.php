@@ -2,6 +2,7 @@
 
 namespace App\Controllers;
 
+use App\Models\AreaModel;
 use App\Models\BaseConocimientoModel;
 use App\Models\NotificacionModel;
 
@@ -24,14 +25,20 @@ class BaseConocimientos extends BaseController
 
         $idUsuario = (int)$session->get('id_usuario');
 
-        $origen  = (string)$this->request->getGet('origen');
+        $origen      = (string)$this->request->getGet('origen');
+        $visibilidad = (string)$this->request->getGet('visibilidad');
+        $orden       = (string)$this->request->getGet('orden');
         $filtros = [
-            'q'          => trim((string)$this->request->getGet('q')),
-            'id_autor'   => (int)$this->request->getGet('id_autor'),
-            'origen'     => in_array($origen, ['ticket', 'manual'], true) ? $origen : '',
-            'desde'      => $this->fechaGet('desde'),
-            'hasta'      => $this->fechaGet('hasta'),
-            'por_pagina' => $this->porPaginaGet(),
+            'q'           => trim((string)$this->request->getGet('q')),
+            'id_autor'    => (int)$this->request->getGet('id_autor'),
+            'origen'      => in_array($origen, ['ticket', 'manual'], true) ? $origen : '',
+            'id_area'     => (int)$this->request->getGet('id_area'),
+            'nivel'       => (int)$this->request->getGet('nivel'),
+            'visibilidad' => in_array($visibilidad, ['publico', 'privado'], true) ? $visibilidad : '',
+            'orden'       => in_array($orden, ['recientes', 'utiles', 'actualizados'], true) ? $orden : 'recientes',
+            'desde'       => $this->fechaGet('desde'),
+            'hasta'       => $this->fechaGet('hasta'),
+            'por_pagina'  => $this->porPaginaGet(),
         ];
 
         $articulos = $this->kbModel->queryArticulos($filtros)->paginate($filtros['por_pagina']);
@@ -44,6 +51,7 @@ class BaseConocimientos extends BaseController
             'pager'          => $this->kbModel->pager,
             'filtros'        => $filtros,
             'autores'        => $this->kbModel->getAutores(),
+            'areas'          => (new AreaModel())->orderBy('nombre', 'ASC')->findAll(),
             'notificaciones' => $this->notifModel->getPorUsuario($idUsuario, 5),
             'conteoNoLeidas' => $this->notifModel->getConteoNoLeidas($idUsuario),
             // Token de envío único del formulario "Nueva solución" (ver crear())

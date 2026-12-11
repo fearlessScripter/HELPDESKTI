@@ -22,8 +22,10 @@ use Config\Enrutamiento;
  */
 class Configuracion extends BaseController
 {
-    /** Tope de un plazo en minutos (un año). */
-    private const MAX_MINUTOS = 525600;
+    /** Tope de un plazo en horas (una semana): igual que el formulario. */
+    private const MAX_HORAS = 168;
+
+    private const MAX_MINUTOS = self::MAX_HORAS * 60;
 
     private function soloAdmin()
     {
@@ -132,6 +134,9 @@ class Configuracion extends BaseController
             'metaSla'    => $config->entero('reportes.meta_sla', 90),
             'metaOla'    => $config->entero('reportes.meta_ola', 90),
             'avisoSla'   => $config->entero('sla.aviso_porcentaje', 75),
+            'avisoOla'   => $config->entero('ola.aviso_porcentaje', (int)config(Enrutamiento::class)->olaAvisoPorcentaje),
+            // Tope de horas compartido con el formulario de políticas.
+            'maxHoras'   => self::MAX_HORAS,
             // Valores técnicos del modelo de niveles, solo para mostrarlos en modo lectura.
             'enrutamiento' => config(Enrutamiento::class),
         ]);
@@ -144,6 +149,7 @@ class Configuracion extends BaseController
         $metaSla  = (int)$this->request->getPost('meta_sla');
         $metaOla  = (int)$this->request->getPost('meta_ola');
         $avisoSla = (int)$this->request->getPost('aviso_sla');
+        $avisoOla = (int)$this->request->getPost('aviso_ola');
 
         if ($metaSla < 1 || $metaSla > 100 || $metaOla < 1 || $metaOla > 100) {
             session()->setFlashdata('error', 'Las metas deben estar entre 1 y 100 %.');
@@ -153,11 +159,16 @@ class Configuracion extends BaseController
             session()->setFlashdata('error', 'El aviso de SLA debe estar entre 1 y 99 %.');
             return redirect()->to('/configuracion');
         }
+        if ($avisoOla < 1 || $avisoOla > 99) {
+            session()->setFlashdata('error', 'El aviso de OLA debe estar entre 1 y 99 %.');
+            return redirect()->to('/configuracion');
+        }
 
         $config = new ConfiguracionModel();
         $config->actualizarValor('reportes.meta_sla', (string)$metaSla, 'reportes', 'Meta de cumplimiento del SLA (%)');
         $config->actualizarValor('reportes.meta_ola', (string)$metaOla, 'reportes', 'Meta de cumplimiento del OLA (%)');
         $config->actualizarValor('sla.aviso_porcentaje', (string)$avisoSla, 'sla', 'Porcentaje del plazo consumido para avisar "SLA por vencer"');
+        $config->actualizarValor('ola.aviso_porcentaje', (string)$avisoOla, 'sla', 'Porcentaje del OLA consumido para avisar "OLA por vencer"');
 
         session()->setFlashdata('success', 'Parámetros actualizados correctamente.');
         return redirect()->to('/configuracion');
@@ -205,6 +216,25 @@ class Configuracion extends BaseController
             }
         }
 
+        // Dos políticas activas del mismo alcance con fechas superpuestas harían
+        // ambiguo el SLA del ticket. Se rechaza antes de escribir nada.
+        if ($activo === 1) {
+            $conflicto = \Config\Database::connect()->query(
+                'SELECT nombre FROM sla_politicas
+                 WHERE activo = 1 AND id_politica <> ?
+                   AND id_area <=> ?
+                   AND (vigente_hasta IS NULL OR vigente_hasta >= ?)
+                   AND vigente_desde <= ?
+                 LIMIT 1',
+                [$idPolitica, $idArea, $desde, $hasta ?? '9999-12-31']
+            )->getRowArray();
+
+            if ($conflicto !== null) {
+                session()->setFlashdata('error', 'Ya existe una política activa para el mismo alcance con fechas superpuestas («' . $conflicto['nombre'] . '»). Desactívala o ajusta la vigencia.');
+                return redirect()->to('/configuracion');
+            }
+        }
+
         // Reglas: deben existir para todas las prioridades del catálogo.
         $prioridades = (new PrioridadModel())->findAll();
         if (!is_array($reglasPost) || $prioridades === []) {
@@ -221,16 +251,16 @@ class Configuracion extends BaseController
             $respuesta  = $this->minutosRegla($fila, 'respuesta', false);
             $resolucion = $this->minutosRegla($fila, 'resolucion', false);
 
-            if ($respuesta === null || $respuesta < 0 || $respuesta > self::MAX_MINUTOS) {
-                session()->setFlashdata('error', "Completa las horas y minutos de respuesta para la prioridad {$prioridad['nombre']}.");
+            if ($respuesta === null || $respuesta < 1 || $respuesta > self::MAX_MINUTOS) {
+                session()->setFlashdata('error', "Indica la respuesta de la prioridad {$prioridad['nombre']} con horas y minutos (mínimo 1 minuto, máximo " . self::MAX_HORAS . ' h).');
                 return redirect()->to('/configuracion');
             }
             if ($resolucion === null || $resolucion < 1 || $resolucion > self::MAX_MINUTOS) {
-                session()->setFlashdata('error', "Completa las horas y minutos de resolución para la prioridad {$prioridad['nombre']}.");
+                session()->setFlashdata('error', "Indica la resolución de la prioridad {$prioridad['nombre']} con horas y minutos (mínimo 1 minuto, máximo " . self::MAX_HORAS . ' h).');
                 return redirect()->to('/configuracion');
             }
-            if ($respuesta > $resolucion) {
-                session()->setFlashdata('error', "En la prioridad {$prioridad['nombre']}, la respuesta no puede superar a la resolución.");
+            if ($respuesta >= $resolucion) {
+                session()->setFlashdata('error', "En la prioridad {$prioridad['nombre']}, la respuesta debe ser menor que la resolución.");
                 return redirect()->to('/configuracion');
             }
 
@@ -244,7 +274,13 @@ class Configuracion extends BaseController
                     continue;
                 }
                 if ($minutos < 1 || $minutos > self::MAX_MINUTOS) {
-                    session()->setFlashdata('error', "El OLA N{$nivel} de la prioridad {$prioridad['nombre']} debe ser mayor que 0, o quedar vacío si aún no está definido.");
+                    session()->setFlashdata('error', "El OLA N{$nivel} de la prioridad {$prioridad['nombre']} debe ser mayor que 0, o quedar vacío si aún no está definido (máximo " . self::MAX_HORAS . ' h).');
+                    return redirect()->to('/configuracion');
+                }
+                // Un OLA mayor que la resolución del SLA nunca podría cumplirse:
+                // el vencimiento efectivo se recorta al SLA y el valor queda sin efecto.
+                if ($minutos > $resolucion) {
+                    session()->setFlashdata('error', "El OLA N{$nivel} de la prioridad {$prioridad['nombre']} (" . formato_minutos($minutos) . ') no puede superar la resolución del SLA (' . formato_minutos($resolucion) . ').');
                     return redirect()->to('/configuracion');
                 }
                 $olas[$nivel] = $minutos;
@@ -429,6 +465,10 @@ class Configuracion extends BaseController
 
         if ($nombre === '' || mb_strlen($nombre) > 100) {
             session()->setFlashdata('error', 'El nombre del motivo es obligatorio (máximo 100 caracteres).');
+            return redirect()->to('/configuracion');
+        }
+        if ($orden < 0 || $orden > 999) {
+            session()->setFlashdata('error', 'El orden del motivo debe estar entre 0 y 999.');
             return redirect()->to('/configuracion');
         }
 

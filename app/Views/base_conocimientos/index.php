@@ -18,7 +18,13 @@ $this->setVar('topbar', ['pageTitle' => 'Documentación Técnica']);
             </div>
 
             <?php
-                $numFiltrosPanel     = ($filtros['id_autor'] ? 1 : 0) + ($filtros['origen'] !== '' ? 1 : 0) + ($filtros['desde'] ? 1 : 0) + ($filtros['hasta'] ? 1 : 0);
+                $numFiltrosPanel     = ($filtros['id_autor'] ? 1 : 0)
+                    + ($filtros['origen'] !== '' ? 1 : 0)
+                    + ((int)($filtros['id_area'] ?? 0) ? 1 : 0)
+                    + ((int)($filtros['nivel'] ?? 0) ? 1 : 0)
+                    + (($filtros['visibilidad'] ?? '') !== '' ? 1 : 0)
+                    + ($filtros['desde'] ? 1 : 0)
+                    + ($filtros['hasta'] ? 1 : 0);
                 $hayFiltrosAvanzados = $numFiltrosPanel > 0;
             ?>
             <div class="row justify-content-center mb-4">
@@ -43,7 +49,7 @@ $this->setVar('topbar', ['pageTitle' => 'Documentación Técnica']);
                         <div class="collapse <?= $hayFiltrosAvanzados ? 'show' : '' ?>" id="filtrosKb">
                             <div class="card card-body border-0 shadow-sm mt-2">
                                 <div class="row g-2">
-                                    <div class="col-md-4">
+                                    <div class="col-md-3">
                                         <label class="form-label small fw-semibold text-muted mb-1">Autor</label>
                                         <select name="id_autor" class="form-select form-select-sm">
                                             <option value="">Todos</option>
@@ -60,7 +66,41 @@ $this->setVar('topbar', ['pageTitle' => 'Documentación Técnica']);
                                             <option value="manual" <?= $filtros['origen'] === 'manual' ? 'selected' : '' ?>>Documentación manual</option>
                                         </select>
                                     </div>
-                                    <div class="col-md-5">
+                                    <div class="col-md-3">
+                                        <label class="form-label small fw-semibold text-muted mb-1">Área afectada</label>
+                                        <select name="id_area" class="form-select form-select-sm">
+                                            <option value="">Todas</option>
+                                            <?php foreach ($areas ?? [] as $areaFiltro): ?>
+                                                <option value="<?= (int)$areaFiltro['id_area'] ?>" <?= (int)($filtros['id_area'] ?? 0) === (int)$areaFiltro['id_area'] ? 'selected' : '' ?>><?= esc($areaFiltro['nombre']) ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label small fw-semibold text-muted mb-1">Nivel que resolvió</label>
+                                        <select name="nivel" class="form-select form-select-sm">
+                                            <option value="">Todos</option>
+                                            <?php foreach ([1, 2, 3] as $nivelFiltro): ?>
+                                                <option value="<?= $nivelFiltro ?>" <?= (int)($filtros['nivel'] ?? 0) === $nivelFiltro ? 'selected' : '' ?>>N<?= $nivelFiltro ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label small fw-semibold text-muted mb-1">Visibilidad</label>
+                                        <select name="visibilidad" class="form-select form-select-sm">
+                                            <option value="">Todas</option>
+                                            <option value="publico" <?= ($filtros['visibilidad'] ?? '') === 'publico' ? 'selected' : '' ?>>Públicos</option>
+                                            <option value="privado" <?= ($filtros['visibilidad'] ?? '') === 'privado' ? 'selected' : '' ?>>Privados</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label small fw-semibold text-muted mb-1">Ordenar por</label>
+                                        <select name="orden" class="form-select form-select-sm">
+                                            <option value="recientes" <?= ($filtros['orden'] ?? 'recientes') === 'recientes' ? 'selected' : '' ?>>Más recientes</option>
+                                            <option value="utiles" <?= ($filtros['orden'] ?? '') === 'utiles' ? 'selected' : '' ?>>Más útiles</option>
+                                            <option value="actualizados" <?= ($filtros['orden'] ?? '') === 'actualizados' ? 'selected' : '' ?>>Actualizados recientemente</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-6">
                                         <label class="form-label small fw-semibold text-muted mb-1">Fecha de creación</label>
                                         <div class="input-group input-group-sm">
                                             <input type="date" name="desde" value="<?= esc($filtros['desde']) ?>" class="form-control" title="Desde">
@@ -107,28 +147,55 @@ $this->setVar('topbar', ['pageTitle' => 'Documentación Técnica']);
                                         <?php else: ?>
                                             <span class="badge bg-secondary ms-2">Privado</span>
                                         <?php endif; ?>
+                                        <?php $votosArt = (int)($art['votos'] ?? 0); $utilesArt = (int)($art['utiles'] ?? 0); ?>
+                                        <?php if ($votosArt > 0): ?>
+                                            <span class="badge bg-success-subtle text-success-emphasis ms-2"
+                                                  title="<?= $utilesArt ?> de <?= $votosArt ?> valoraciones lo encontraron útil">
+                                                <i class="bi bi-hand-thumbs-up me-1"></i><?= $utilesArt ?>/<?= $votosArt ?>
+                                            </span>
+                                        <?php endif; ?>
                                     </button>
                                 </h2>
                                 <div id="colapso<?= $art['id_solucion'] ?>" class="accordion-collapse collapse <?= $index === 0 ? 'show' : '' ?>" data-bs-parent="#accordionConocimientos">
                                     <div class="accordion-body text-secondary" style="white-space: pre-line;">
                                         <?= esc($art['contenido']) ?>
-                                        <div class="mt-3 pt-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2 small text-muted" style="white-space: normal;">
-                                            <span><i class="bi bi-person me-1"></i> Autor: <?= esc(nombre_con_rol($art['autor_nombre'], $art['autor_rol'])) ?></span>
+                                        <div class="mt-3 pt-2 border-top small text-muted" style="white-space: normal;">
+                                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                <span><i class="bi bi-person me-1"></i> Autor: <?= esc(nombre_con_rol($art['autor_nombre'], $art['autor_rol'])) ?></span>
+                                                <span>
+                                                    <i class="bi bi-calendar3 me-1"></i> <?= esc(fecha_hora($art['fecha_creacion'])) ?>
+                                                    <?php if (!empty($art['fecha_actualizacion']) && $art['fecha_actualizacion'] !== $art['fecha_creacion']): ?>
+                                                        · Actualizado: <?= esc(fecha_hora($art['fecha_actualizacion'])) ?>
+                                                    <?php endif; ?>
+                                                </span>
+                                            </div>
                                             <?php if (!empty($art['ticket_codigo'])): ?>
-                                                <?php if (\App\Models\TicketModel::usuarioPuedeVer($art, (int)$id_usuario, (string)$rol)): ?>
-                                                    <a href="<?= base_url('/tickets/detalles/' . $art['id_ticket_referencia']) ?>" class="text-decoration-none">
-                                                        <i class="bi bi-ticket-detailed me-1"></i> Ticket origen #<?= esc($art['ticket_codigo']) ?>
-                                                    </a>
-                                                <?php else: ?>
-                                                    <span><i class="bi bi-ticket-detailed me-1"></i> Ticket origen #<?= esc($art['ticket_codigo']) ?></span>
-                                                <?php endif; ?>
+                                                <div class="mt-1">
+                                                    <i class="bi bi-diagram-3 me-1"></i>
+                                                    <span class="text-body-secondary">Origen:</span>
+                                                    <?= esc($art['area_nombre'] ?? 'Sin área') ?>
+                                                    <?php if (!empty($art['prioridad_nombre'])): ?>
+                                                        · <?= esc($art['prioridad_nombre']) ?>
+                                                    <?php endif; ?>
+                                                    <?php if (!empty($art['nivel_resolucion'])): ?>
+                                                        · Resuelto en N<?= (int)$art['nivel_resolucion'] ?>
+                                                    <?php endif; ?>
+                                                    <?php if (!empty($art['tecnico_nombre'])): ?>
+                                                        por <?= esc($art['tecnico_nombre']) ?>
+                                                    <?php endif; ?>
+                                                    <?php if (!empty($art['fecha_cierre'])): ?>
+                                                        · Cerrado <?= esc(fecha_corta($art['fecha_cierre'])) ?>
+                                                    <?php endif; ?>
+                                                    ·
+                                                    <?php if (\App\Models\TicketModel::usuarioPuedeVer($art, (int)$id_usuario, (string)$rol)): ?>
+                                                        <a href="<?= base_url('/tickets/detalles/' . $art['id_ticket_referencia']) ?>" class="text-decoration-none">
+                                                            <i class="bi bi-ticket-detailed me-1"></i><?= esc($art['ticket_codigo']) ?>
+                                                        </a>
+                                                    <?php else: ?>
+                                                        <i class="bi bi-ticket-detailed me-1"></i><?= esc($art['ticket_codigo']) ?>
+                                                    <?php endif; ?>
+                                                </div>
                                             <?php endif; ?>
-                                            <span>
-                                                <i class="bi bi-calendar3 me-1"></i> <?= esc(fecha_hora($art['fecha_creacion'])) ?>
-                                                <?php if (!empty($art['fecha_actualizacion']) && $art['fecha_actualizacion'] !== $art['fecha_creacion']): ?>
-                                                    · Actualizado: <?= esc(fecha_hora($art['fecha_actualizacion'])) ?>
-                                                <?php endif; ?>
-                                            </span>
                                         </div>
                                         <?php if (isset($rol) && $rol === 'Administrador'): ?>
                                         <div class="mt-2 text-end" style="white-space: normal;">

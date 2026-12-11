@@ -54,7 +54,7 @@ class Tickets extends BaseController
     {
         $configuracion = new ConfiguracionModel();
         $sla = $configuracion->entero('sla.aviso_porcentaje', (int)config(Notificaciones::class)->slaPorcentajeAviso);
-        $ola = (int)config(Enrutamiento::class)->olaAvisoPorcentaje;
+        $ola = $configuracion->entero('ola.aviso_porcentaje', (int)config(Enrutamiento::class)->olaAvisoPorcentaje);
 
         return [
             'sla' => max(1, min(99, $sla)),
@@ -765,6 +765,11 @@ class Tickets extends BaseController
             }
         } elseif (empty($ticket['id_tecnico_asignado'])) {
             session()->setFlashdata('error', 'El ticket debe estar asignado a un técnico para poder escalarlo.');
+            return redirect()->back();
+        }
+
+        if ($motivo === '') {
+            session()->setFlashdata('error', 'Debes indicar el motivo del escalamiento.');
             return redirect()->back();
         }
 
@@ -1548,8 +1553,12 @@ class Tickets extends BaseController
         $idTicket = (int)$this->request->getPost('id_ticket');
         $solucion = trim((string)$this->request->getPost('solucion_aplicada'));
 
-        if (empty($solucion)) {
-            session()->setFlashdata('error', 'Debes detallar la solución técnica aplicada.');
+        if (mb_strlen($solucion) < 20) {
+            session()->setFlashdata('error', 'La solución debe tener al menos 20 caracteres para que quede documentada.');
+            return redirect()->back();
+        }
+        if (mb_strlen($solucion) > 5000) {
+            session()->setFlashdata('error', 'La solución puede tener como máximo 5000 caracteres.');
             return redirect()->back();
         }
 

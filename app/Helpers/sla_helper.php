@@ -89,7 +89,7 @@ if (!function_exists('sla_restante_html')) {
                 . formato_minutos(-$sla['minutos_restantes']) . '</span>';
         }
 
-        $clase = $sla['porcentaje'] > 75 ? 'text-warning-emphasis fw-semibold' : 'text-success';
+        $clase = $sla['porcentaje'] > (int)($ticket['sla_aviso_porcentaje'] ?? 75) ? 'text-warning-emphasis fw-semibold' : 'text-success';
         return '<span class="' . $clase . ' small"><i class="bi bi-clock"></i> Quedan '
             . formato_minutos($sla['minutos_restantes']) . '</span>';
     }

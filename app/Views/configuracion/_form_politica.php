@@ -75,7 +75,7 @@ $activo       = $esEdicion ? (int)$politica['activo'] === 1 : true;
 <hr class="my-4">
 
 <?php
-$horasMaximas = 168; // Una semana: cubre de sobra los SLA y OLA operativos.
+$horasMaximas = (int)($maxHoras ?? 168); // Igual que Configuracion::MAX_HORAS.
 $opcionesHoras = static function (string $valor, bool $pendiente) use ($horasMaximas): string {
     $html = $pendiente ? '<option value=""' . ($valor === '' ? ' selected' : '') . '>—</option>' : '';
     for ($h = 0; $h <= $horasMaximas; $h++) {
@@ -124,7 +124,8 @@ $campoTiempo = static function (
         . '</select>'
         . '<span class="input-group-text">min</span>'
         . '</div>'
-        . '<div class="form-text regla-equivalente">' . esc($equivalente) . '</div>';
+        . '<div class="form-text regla-equivalente">' . esc($equivalente) . '</div>'
+        . '<div class="form-text text-danger regla-error d-none"></div>';
 };
 ?>
 
@@ -133,7 +134,7 @@ $campoTiempo = static function (
 </h6>
 <p class="text-muted small mb-2">
     Plazo global desde la creación hasta la solución. Corre 24/7 y no se pausa por esperas ni por cambios de nivel.
-    La respuesta se mide hasta la primera asignación y no puede superar a la resolución.
+    La respuesta se mide hasta la primera asignación y debe ser menor que la resolución.
 </p>
 
 <div class="table-responsive">
@@ -255,16 +256,34 @@ $campoTiempo = static function (
             }
         });
 
-        // La respuesta no puede superar a la resolución.
+        // La respuesta y cada OLA deben caber dentro de la resolución del SLA.
         raiz.querySelectorAll('tr[data-prioridad]').forEach((fila) => {
-            const grupoRespuesta = fila.querySelector('[data-campo="respuesta"]');
-            if (!grupoRespuesta) return;
-            const horasRespuesta = grupoRespuesta.querySelector('.regla-horas');
-            const respuesta = leer(grupoRespuesta);
             const resolucion = leer(fila.querySelector('[data-campo="resolucion"]'));
-            const invalido = respuesta != null && resolucion != null && respuesta > resolucion;
-            horasRespuesta.setCustomValidity(invalido ? 'La respuesta no puede superar a la resolución.' : '');
-            horasRespuesta.classList.toggle('is-invalid', invalido);
+
+            const grupoRespuesta = fila.querySelector('[data-campo="respuesta"]');
+            if (grupoRespuesta) {
+                const horasRespuesta = grupoRespuesta.querySelector('.regla-horas');
+                const respuesta = leer(grupoRespuesta);
+                const invalido = respuesta != null && resolucion != null && respuesta >= resolucion;
+                horasRespuesta.setCustomValidity(invalido ? 'La respuesta debe ser menor que la resolución del SLA.' : '');
+                horasRespuesta.classList.toggle('is-invalid', invalido);
+            }
+
+            ['ola_n1', 'ola_n2', 'ola_n3'].forEach((campo) => {
+                const grupo = fila.querySelector('[data-campo="' + campo + '"]');
+                if (!grupo) return;
+                const horasOla = grupo.querySelector('.regla-horas');
+                const ola = leer(grupo);
+                const invalido = ola != null && resolucion != null && ola > resolucion;
+                const mensaje = 'El OLA no puede superar la resolución del SLA (' + formato(resolucion) + ').';
+                horasOla.setCustomValidity(invalido ? mensaje : '');
+                horasOla.classList.toggle('is-invalid', invalido);
+                const error = grupo.parentElement.querySelector('.regla-error');
+                if (error) {
+                    error.classList.toggle('d-none', !invalido);
+                    error.textContent = invalido ? mensaje : '';
+                }
+            });
         });
     };
 

@@ -25,15 +25,27 @@ class BaseConocimientoModel extends Model
     ];
 
     /**
-     * Consulta de artículos con autor y ticket de origen, aplicando filtros (para paginar).
+     * Consulta de artículos con autor, ticket de origen, área, prioridad, nivel
+     * de resolución y valoraciones, aplicando filtros (para paginar).
      */
     public function queryArticulos(array $f = [])
     {
         $this->select('base_conocimientos.*, usuarios.nombre_completo as autor_nombre, roles.nombre as autor_rol,
-                       tickets.codigo_ticket as ticket_codigo, tickets.id_solicitante, tickets.id_tecnico_asignado')
+                       tickets.codigo_ticket as ticket_codigo, tickets.id_solicitante, tickets.id_tecnico_asignado,
+                       tickets.id_area_afectada, tickets.id_prioridad, tickets.nivel_resolucion, tickets.fecha_cierre,
+                       areas_departamentos.nombre as area_nombre,
+                       prioridades.nombre as prioridad_nombre,
+                       tecnico.nombre_completo as tecnico_nombre')
+             ->select([
+                 '(SELECT COUNT(*) FROM valoraciones_kb v WHERE v.id_articulo = base_conocimientos.id_solucion) AS votos',
+                 '(SELECT COALESCE(SUM(v.util), 0) FROM valoraciones_kb v WHERE v.id_articulo = base_conocimientos.id_solucion) AS utiles',
+             ], false)
              ->join('usuarios', 'usuarios.id_usuario = base_conocimientos.id_autor')
              ->join('roles', 'roles.id_rol = usuarios.id_rol')
-             ->join('tickets', 'tickets.id_ticket = base_conocimientos.id_ticket_referencia', 'left');
+             ->join('tickets', 'tickets.id_ticket = base_conocimientos.id_ticket_referencia', 'left')
+             ->join('areas_departamentos', 'areas_departamentos.id_area = tickets.id_area_afectada', 'left')
+             ->join('prioridades', 'prioridades.id_prioridad = tickets.id_prioridad', 'left')
+             ->join('usuarios tecnico', 'tecnico.id_usuario = tickets.id_tecnico_asignado', 'left');
 
         if (!empty($f['q'])) {
             helper('busqueda');
@@ -48,6 +60,17 @@ class BaseConocimientoModel extends Model
         if (!empty($f['id_autor'])) {
             $this->where('base_conocimientos.id_autor', $f['id_autor']);
         }
+        if (!empty($f['id_area'])) {
+            $this->where('tickets.id_area_afectada', (int)$f['id_area']);
+        }
+        if (!empty($f['nivel'])) {
+            $this->where('tickets.nivel_resolucion', (int)$f['nivel']);
+        }
+        if (($f['visibilidad'] ?? '') === 'publico') {
+            $this->where('base_conocimientos.es_publico', 1);
+        } elseif (($f['visibilidad'] ?? '') === 'privado') {
+            $this->where('base_conocimientos.es_publico', 0);
+        }
         if (($f['origen'] ?? '') === 'ticket') {
             $this->where('base_conocimientos.id_ticket_referencia IS NOT NULL');
         } elseif (($f['origen'] ?? '') === 'manual') {
@@ -58,6 +81,16 @@ class BaseConocimientoModel extends Model
         }
         if (!empty($f['hasta'])) {
             $this->where('base_conocimientos.fecha_creacion <=', $f['hasta'] . ' 23:59:59');
+        }
+
+        if (($f['orden'] ?? 'recientes') === 'utiles') {
+            return $this->orderBy('utiles', 'DESC')
+                        ->orderBy('votos', 'DESC')
+                        ->orderBy('base_conocimientos.fecha_creacion', 'DESC');
+        }
+        if (($f['orden'] ?? 'recientes') === 'actualizados') {
+            return $this->orderBy('base_conocimientos.fecha_actualizacion', 'DESC')
+                        ->orderBy('base_conocimientos.id_solucion', 'DESC');
         }
 
         return $this->orderBy('base_conocimientos.fecha_creacion', 'DESC')
