@@ -15,7 +15,7 @@ use Config\Enrutamiento;
  *  - Reasignar dentro del mismo nivel NO abre una visita nueva.
  *  - Escalar cierra la visita anterior y abre una nueva en el nivel destino.
  *  - El vencimiento efectivo es el mínimo entre el OLA teórico y el SLA global.
- *  - Los minutos OLA se leen del snapshot del ticket, no de la política actual.
+ *  - Los minutos OLA se leen condiciones registradas en el ticket al momento de su creación, no de la política actual.
  *  - Si la política no definió OLA para el nivel, la visita queda sin plazo y
  *    sin alertas hasta que el administrador lo configure para tickets nuevos.
  */
@@ -64,7 +64,7 @@ class OlaVisitas
             $this->cerrar(
                 $idTicket,
                 $idUsuario,
-                "Cambio de nivel: se cierra la visita N{$abierta['nivel']}",
+                "Cambio de nivel: se cierra la atención N{$abierta['nivel']}",
                 $fecha
             );
         }
@@ -117,7 +117,7 @@ class OlaVisitas
         }
 
         if ($idUsuario !== null && $idUsuario > 0) {
-            $detalle = "Ingreso a N{$nivel}. Se abre la visita OLA N{$nivel}.";
+            $detalle = "Ingreso a N{$nivel}. Se abre la atención por nivel N{$nivel}.";
             if ($motivo !== null && $motivo !== '') {
                 $detalle .= " Motivo: {$motivo}.";
             }
@@ -131,7 +131,7 @@ class OlaVisitas
             } else {
                 $detalle .= ' Sin OLA configurado en la política para este nivel (pendiente de definición).';
             }
-            $this->historial->registrarAccion($idTicket, $idUsuario, 'Visita OLA Iniciada', $detalle);
+            $this->historial->registrarAccion($idTicket, $idUsuario, 'Atención por nivel iniciada', $detalle);
         }
 
         return $this->visitas->find((int)$idVisita);
@@ -146,7 +146,7 @@ class OlaVisitas
     public function cerrar(
         int $idTicket,
         ?int $idUsuario = null,
-        string $motivo = 'Cierre de visita',
+        string $motivo = 'Cierre de atención',
         ?string $fecha = null,
         ?int $idVisita = null
     ): ?array {
@@ -177,15 +177,15 @@ class OlaVisitas
         ]);
 
         if ($idUsuario !== null && $idUsuario > 0) {
-            $detalle = 'Se cierra la visita OLA N' . (int)$visita['nivel'] . ". Motivo: {$motivo}.";
+            $detalle = 'Se cierra la atención por nivel N' . (int)$visita['nivel'] . ". Motivo: {$motivo}.";
             if ($cumplido === null) {
-                $detalle .= ' Sin objetivo OLA configurado para la visita.';
+                $detalle .= ' Sin objetivo OLA configurado para la atención.';
             } elseif ($cumplido === 1) {
                 $detalle .= ' Cumplida dentro del plazo efectivo.';
             } else {
                 $detalle .= ' Incumplida: cerró después del vencimiento OLA efectivo.';
             }
-            $this->historial->registrarAccion($idTicket, $idUsuario, 'Visita OLA Cerrada', $detalle);
+            $this->historial->registrarAccion($idTicket, $idUsuario, 'Atención por nivel cerrada', $detalle);
         }
 
         return $this->visitas->find((int)$visita['id_visita']);
@@ -227,7 +227,7 @@ class OlaVisitas
             $this->cerrar(
                 $idTicket,
                 $idUsuario,
-                'Ajuste de visita al nivel actual del ticket',
+                'Ajuste de atención al nivel actual del ticket',
                 $fecha
             );
         }
@@ -244,7 +244,7 @@ class OlaVisitas
             $nivel,
             $idUsuario,
             $inicio,
-            'Regularización de visita de nivel'
+            'Regularización de atención por nivel'
         );
     }
 

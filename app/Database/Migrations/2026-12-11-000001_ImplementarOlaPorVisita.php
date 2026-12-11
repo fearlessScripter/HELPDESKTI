@@ -9,7 +9,7 @@ use CodeIgniter\Database\Migration;
  *
  * Cambios aditivos:
  *  - sla_politica_reglas: minutos OLA configurables para N1, N2 y N3.
- *  - tickets: snapshot de los minutos de SLA/OLA y de los umbrales de aviso.
+ *  - tickets: condiciones SLA/OLA registradas en cada ticket y de los umbrales de aviso.
  *  - ticket_nivel_visitas: cada ingreso a un nivel tiene su propia visita OLA.
  *  - ticket_asignaciones.id_visita: une la asignación de técnico con la visita.
  *  - alertas_ola.id_visita: permite alertas 75/100 por visita, conservando las
@@ -32,7 +32,7 @@ class ImplementarOlaPorVisita extends Migration
              ADD COLUMN minutos_ola_n3 INT UNSIGNED NULL AFTER minutos_ola_n2'
         );
 
-        // 2. Snapshot del ticket. Las fechas de SLA ya existían; aquí se
+        // 2. Condiciones SLA/OLA registradas en el ticket. Las fechas de SLA ya existían; aquí se
         //    conservan los minutos y los umbrales con los que nació el ticket.
         $db->query(
             'ALTER TABLE tickets

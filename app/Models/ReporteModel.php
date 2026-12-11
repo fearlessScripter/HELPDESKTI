@@ -517,7 +517,7 @@ class ReporteModel
                 && $visita['fecha_vencimiento_ola_teorica'] !== $visita['fecha_vencimiento_ola']
                 ? ' (limitada por el SLA global)'
                 : '';
-            $estado = !empty($visita['fecha_fin']) ? 'Visita cerrada fuera de plazo' : 'Visita abierta fuera de plazo';
+            $estado = !empty($visita['fecha_fin']) ? 'Atención cerrada fuera de plazo' : 'Atención abierta fuera de plazo';
 
             $brechas[] = [
                 'tipo'    => 'OLA',

@@ -45,7 +45,8 @@ class Tickets extends BaseController
     private const MAX_MOTIVO = 255;
 
     /**
-     * Umbrales de aviso que se guardan como snapshot en el ticket.
+     * Obtiene los porcentajes de aviso SLA/OLA que se registrarán en el ticket al momento de su creación.
+     * Estos valores se mantienen como referencia para el seguimiento del ticket, aunque la configuración general sea modificada posteriormente.
      *
      * @return array{sla:int, ola:int}
      */
@@ -298,7 +299,7 @@ class Tickets extends BaseController
 
         // 1. Calcular prioridad y resolver la política de SLA vigente.
         //    La política se elige por área + prioridad + fecha de creación, y se
-        //    guarda su copia (snapshot) en el ticket. Editar o vencer la política
+        //    guarda su copia de la configuración SLA/OLA aplicada al ticket. Editar o vencer la política
         //    después solo afectará a los tickets nuevos de ese alcance.
         $prioInfo = $this->ticketModel->calcularPrioridad($impacto, $urgencia, $idArea);
         $idPrioridad = $prioInfo['id_prioridad'];
@@ -314,7 +315,8 @@ class Tickets extends BaseController
         $umbrales = $this->umbralesAviso();
 
         // 2-3. Insertar ticket con su código correlativo (TK-xxxx), seguro ante creaciones simultáneas.
-        //      El snapshot conserva los minutos de SLA/OLA y los umbrales aplicados.
+        //      Se registran las condiciones SLA/OLA aplicadas al momento de crear el ticket, incluyendo los minutos de respuesta, 
+        //      conserva los minutos de SLA/OLA y los umbrales aplicados.
         try {
             $creado = $this->ticketModel->crearConCodigo([
                 'token_envio'           => $token,
@@ -788,8 +790,9 @@ class Tickets extends BaseController
         $etiquetaRol = $data['rol'] === 'Administrador' ? 'el administrador' : 'el técnico';
         $now = date('Y-m-d H:i:s');
 
-        // La visita del nivel anterior termina al escalar. Aunque no haya técnico
-        // en el nivel destino, la nueva visita se abre igual y empieza a correr.
+        // Al escalar el ticket, se cierra el período de atención del nivel actual
+        // y se inicia uno nuevo para el nivel de destino, independientemente
+        // de que exista un técnico asignado.
         $this->olaVisitas->cerrar(
             $idTicket,
             $data['id_usuario'],
@@ -971,7 +974,7 @@ class Tickets extends BaseController
             'Escalado a Proveedor',
             "Caso N4 con {$proveedor} (caso {$numeroCaso}) registrado por {$etiquetaRol} {$data['nombre']}. "
                 . "Motivo: {$motivo}. El nivel y el técnico dueño no cambian. "
-                . "El ticket queda en espera del proveedor como control operativo; el SLA global y la visita OLA siguen corriendo."
+                . "El ticket queda en espera del proveedor como control operativo; el SLA global y el OLA por nivel siguen corriendo."
         );
 
         if ($data['rol'] === 'Administrador') {
@@ -1344,7 +1347,7 @@ class Tickets extends BaseController
                 'Pausa Aprobada',
                 "El administrador {$data['nombre']} aprobó la pausa solicitada por el técnico. "
                     . "El ticket quedó en espera por «{$nombreMotivo}» y el estado principal sigue siendo En Proceso. "
-                    . 'La pausa es operativa: el SLA global y la visita OLA siguen corriendo.'
+                    . 'La pausa es operativa: el SLA global y el OLA por nivel siguen corriendo.'
             );
             if (!$registrada) {
                 throw new \RuntimeException('No se pudo registrar la aprobación en el historial.');

@@ -9,7 +9,7 @@ use CodeIgniter\Database\Migration;
  *
  * El SLA deja de ser un valor global del catálogo de prioridades y pasa a
  * definirse en acuerdos con fecha de inicio y fin. Cada ticket guardará una
- * copia (snapshot) de la política y de sus plazos al crearse, de modo que:
+ * copia de las condiciones de la política y de sus plazos al crearse, buscando que asi poder:
  *  - Vencer una política solo afecta a tickets nuevos de ese alcance.
  *  - Los tickets históricos conservan sus plazos originales.
  *  - El SLA de un área no se ve afectado por el vencimiento de otra.
@@ -117,7 +117,7 @@ class CrearPoliticasSla extends Migration
         $this->forge->addForeignKey('id_prioridad', 'prioridades', 'id_prioridad', 'RESTRICT', 'CASCADE');
         $this->forge->createTable('sla_politica_reglas', true);
 
-        // 3. Snapshot por ticket: política usada y plazo de primera respuesta.
+        // 3. Registro de las condiciones SLA aplicadas a cada ticket: política usada y plazo de primera respuesta.
         $this->db->query(
             'ALTER TABLE tickets
              ADD COLUMN id_sla_politica INT UNSIGNED NULL AFTER id_prioridad,

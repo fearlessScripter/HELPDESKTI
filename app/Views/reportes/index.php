@@ -244,7 +244,7 @@ $this->setVar('topbar', [
         </div>
 
         <!-- Indicadores OLA -->
-        <h5 class="fw-bold mb-3">Indicadores OLA (Visitas por Nivel)</h5>
+        <h5 class="fw-bold mb-3">Indicadores OLA (Atención por Nivel)</h5>
         <div class="row g-4 mb-5">
             <div class="col-md-6 col-xl-3">
                 <div class="card border-0 shadow-sm h-100">
@@ -275,12 +275,12 @@ $this->setVar('topbar', [
                     <div class="card-body d-flex align-items-center gap-3">
                         <div class="bg-info bg-opacity-10 p-3 rounded"><i class="bi bi-diagram-3 fs-4 text-info"></i></div>
                         <div>
-                            <div class="kpi-titulo text-muted text-uppercase fw-bold mb-1">Cumplimiento OLA (Visitas)</div>
+                            <div class="kpi-titulo text-muted text-uppercase fw-bold mb-1">Cumplimiento OLA (Atenciones)</div>
                             <h3 class="fw-bold mb-0"><?= $r['ola_cumplimiento'] !== null ? $r['ola_cumplimiento'] . '%' : '—' ?></h3>
                             <div class="small <?= $claseOla ?>"><i class="bi <?= $iconoOla ?>"></i> <?= $textoOla ?> <span class="text-muted">(meta <?= $metaOla ?>%)</span></div>
-                            <div class="small text-muted"><?= $r['ola_incumplidos'] ?> fuera de plazo de <?= $r['ola_evaluados'] ?> visitas evaluadas</div>
-                            <div class="small text-muted" title="Las visitas sin OLA configurado no se evalúan ni generan una brecha inventada.">
-                                <?= (int)$r['ola_sin_configurar'] ?> visita(s) con OLA pendiente <i class="bi bi-info-circle"></i>
+                            <div class="small text-muted"><?= $r['ola_incumplidos'] ?> fuera de plazo de <?= $r['ola_evaluados'] ?> atenciones evaluadas</div>
+                            <div class="small text-muted" title="Las atenciones sin OLA configurado no se evalúan ni generan una brecha inventada.">
+                                <?= (int)$r['ola_sin_configurar'] ?> atención(es) con OLA pendiente <i class="bi bi-info-circle"></i>
                             </div>
                         </div>
                     </div>
@@ -551,14 +551,14 @@ $this->setVar('topbar', [
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-body">
                 <h5 class="fw-bold mb-1">Tiempo por Nivel de Soporte</h5>
-                <p class="small text-muted mb-3">Tiempo que el ticket permaneció en cada nivel, medido en las visitas OLA. Las visitas abiertas cuentan hasta ahora.</p>
+                <p class="small text-muted mb-3">Tiempo que el ticket permaneció en cada nivel, medido en las atenciones por nivel. Las atenciones abiertas cuentan hasta ahora.</p>
                 <div class="table-responsive">
                     <table class="table table-sm align-middle mb-0">
                         <thead class="text-muted small">
                             <tr>
                                 <th>Nivel</th>
                                 <th class="text-center">Tickets</th>
-                                <th class="text-center">Visitas OLA</th>
+                                <th class="text-center">Atenciones por nivel</th>
                                 <th class="text-center">Promedio</th>
                                 <th class="text-center">Total acumulado</th>
                             </tr>
@@ -620,10 +620,10 @@ $this->setVar('topbar', [
             <div class="col-lg-6">
                 <div class="card border-0 shadow-sm h-100">
                     <div class="card-body">
-                        <h5 class="fw-bold mb-1">OLA por Visita de Nivel</h5>
+                        <h5 class="fw-bold mb-1">OLA por Nivel de Atención</h5>
                         <p class="small text-muted mb-3">
-                            Cada ingreso a un nivel abre una visita con su propio plazo, configurado en la política.
-                            Reasignar dentro del mismo nivel no reinicia la visita; escalar abre una nueva.
+                            Cada ingreso a un nivel abre una atención con su propio plazo, configurado en la política.
+                            Reasignar dentro del mismo nivel no reinicia la atención; escalar abre una nueva.
                             El vencimiento efectivo nunca supera el SLA global.
                         </p>
                         <div class="table-responsive">
@@ -781,7 +781,7 @@ $this->setVar('topbar', [
                     </div>
                 <?php endif; ?>
                 <div class="small text-muted mt-2">
-                    <strong>SLA:</strong> plazo global de solución según la prioridad. <strong>OLA:</strong> plazo interno de cada visita de nivel, configurado por política y limitado por el SLA global.
+                    <strong>SLA:</strong> plazo global de solución según la prioridad. <strong>OLA:</strong> plazo interno de cada atención por nivel, configurado por política y limitado por el SLA global.
                 </div>
             </div>
         </div>

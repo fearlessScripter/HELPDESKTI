@@ -126,12 +126,12 @@ class RevisorOla
 
             $nivel = 'N' . (int)$f['nivel'];
             if ($vencido) {
-                $mensaje = "OLA vencido en la visita {$nivel}: el ticket #{$f['codigo_ticket']} superó el plazo efectivo de su nivel el "
+                $mensaje = "OLA vencido en la atención {$nivel}: el ticket #{$f['codigo_ticket']} superó el plazo efectivo de su nivel el "
                     . fecha_hora((string)$f['fecha_vencimiento_ola']) . '. El ticket continúa su curso. Asunto: ' . $f['asunto'];
                 $tipoNotificacion = 'urgente';
             } else {
                 $restante = max(0, (int)round(($finOla - $ahora) / 60));
-                $mensaje = "OLA por vencer en la visita {$nivel}: el ticket #{$f['codigo_ticket']} vence su plazo de nivel en "
+                $mensaje = "OLA por vencer en la atención {$nivel}: el ticket #{$f['codigo_ticket']} vence su plazo de nivel en "
                     . formato_minutos($restante) . '. Asunto: ' . $f['asunto'];
                 $tipoNotificacion = 'alerta';
             }

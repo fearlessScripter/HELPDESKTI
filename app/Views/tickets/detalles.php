@@ -457,7 +457,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                 </div>
                             <?php endif; ?>
 
-                            <?php // Control de OLA por visita (solo Técnico y Administrador) ?>
+                            <?php // Control de OLA por nivel (solo Técnico y Administrador) ?>
                             <?php if ($verSla && !empty($visitasNivel)): ?>
                                 <?php
                                     $visitaActual = $visitaOlaActual ?? null;
@@ -474,7 +474,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                 <div class="mt-4 pt-3 border-top" id="olaControl"
                                      data-inicio="<?= $inicioOla !== false ? esc($inicioOla * 1000) : '' ?>"
                                      data-vence="<?= $venceOla !== false ? esc($venceOla * 1000) : '' ?>">
-                                    <h6 class="fw-bold mb-2">Control de OLA por Visita</h6>
+                                    <h6 class="fw-bold mb-2">Control de OLA por nivel</h6>
                                     <?php if ($visitaActual !== null): ?>
                                         <?php $nivelOla = (int)$visitaActual['nivel']; ?>
                                         <div class="d-flex justify-content-between mb-1 small">
@@ -507,23 +507,29 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                             <?php endif; ?>
                                         <?php else: ?>
                                             <div class="small text-muted">
-                                                La política no definió OLA para este nivel. La visita queda sin plazo ni alertas OLA.
+                                                La política no definió OLA para este nivel. La atención queda sin plazo ni alertas OLA.
                                             </div>
                                         <?php endif; ?>
                                     <?php else: ?>
-                                        <div class="small text-muted">No hay una visita OLA abierta (ticket resuelto o cerrado).</div>
+                                        <div class="small text-muted">No hay una atención por nivel abierta (ticket resuelto o cerrado).</div>
                                     <?php endif; ?>
 
-                                    <h6 class="fw-semibold small text-uppercase text-muted mt-3 mb-2">Historial de visitas OLA</h6>
+                                    <h6 class="fw-semibold small text-uppercase text-muted mt-3 mb-2">Historial de atención por nivel</h6>
+                                    <?php
+                                        $fechaVisita = static function (?string $fecha): array {
+                                            if (empty($fecha) || ($ts = strtotime($fecha)) === false) {
+                                                return ['corta' => '—', 'larga' => '—'];
+                                            }
+                                            return ['corta' => date('d/m H:i', $ts), 'larga' => date('d-m-Y H:i', $ts)];
+                                        };
+                                    ?>
                                     <div class="table-responsive">
                                         <table class="table table-sm align-middle mb-0">
                                             <thead class="text-muted small">
                                                 <tr>
                                                     <th>Nivel</th>
-                                                    <th>Inicio</th>
-                                                    <th>Fin</th>
-                                                    <th>OLA</th>
-                                                    <th>Vence</th>
+                                                    <th>Inicio / Fin</th>
+                                                    <th>Vence (OLA)</th>
                                                     <th>Estado</th>
                                                 </tr>
                                             </thead>
@@ -542,13 +548,24 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                                         } else {
                                                             $estadoV = ['En curso', 'bg-info text-dark'];
                                                         }
+                                                        $inicioV = $fechaVisita($v['fecha_inicio'] ?? null);
+                                                        $finV    = $fechaVisita($v['fecha_fin'] ?? null);
+                                                        $venceTexto = $fechaVisita($v['fecha_vencimiento_ola'] ?? null);
                                                     ?>
                                                     <tr>
                                                         <td><span class="badge bg-primary">N<?= (int)$v['nivel'] ?></span></td>
-                                                        <td class="small"><?= esc(fecha_hora($v['fecha_inicio'])) ?></td>
-                                                        <td class="small"><?= !empty($v['fecha_fin']) ? esc(fecha_hora($v['fecha_fin'])) : '—' ?></td>
-                                                        <td class="small"><?= ($v['minutos_ola'] ?? null) !== null ? formato_minutos((int)$v['minutos_ola']) : 'Pendiente' ?></td>
-                                                        <td class="small"><?= !empty($v['fecha_vencimiento_ola']) ? esc(fecha_hora($v['fecha_vencimiento_ola'])) : '—' ?></td>
+                                                        <td class="small">
+                                                            <div class="text-nowrap" title="Inicio: <?= esc($inicioV['larga']) ?>"><?= esc($inicioV['corta']) ?></div>
+                                                            <div class="text-muted text-nowrap" title="Fin: <?= esc($finV['larga']) ?>">→ <?= esc($finV['corta']) ?></div>
+                                                        </td>
+                                                        <td class="small">
+                                                            <?php if (($v['minutos_ola'] ?? null) !== null): ?>
+                                                                <div class="text-nowrap"><?= formato_minutos((int)$v['minutos_ola']) ?></div>
+                                                                <div class="text-muted text-nowrap" title="<?= esc($venceTexto['larga']) ?>"><?= esc($venceTexto['corta']) ?></div>
+                                                            <?php else: ?>
+                                                                <span class="text-muted">Pendiente</span>
+                                                            <?php endif; ?>
+                                                        </td>
                                                         <td class="small">
                                                             <span class="badge <?= $estadoV[1] ?>"><?= $estadoV[0] ?></span>
                                                             <?php if (!empty($v['motivo_cierre'])): ?>

@@ -7,6 +7,10 @@
  *  - $areas       list<array> Áreas disponibles.
  *  - $prioridades list<array> Prioridades del catálogo.
  *  - $idPrefijo   string      Prefijo único para los id del DOM (varios modales en la página).
+ *
+ * El formulario se divide en dos bloques: primero el SLA global del ticket y
+ * después el OLA por nivel de atención. Ambos plazos se editan con horas y
+ * minutos y se guardan en minutos.
  */
 $esEdicion   = $politica !== null;
 $idPrefijo   = $idPrefijo ?? 'politica';
@@ -70,23 +74,75 @@ $activo       = $esEdicion ? (int)$politica['activo'] === 1 : true;
 
 <hr class="my-4">
 
-<h6 class="fw-bold mb-1">Plazos por prioridad</h6>
-<p class="text-muted small mb-3">
-    Los minutos de respuesta se miden hasta la primera asignación; los de resolución, hasta que el técnico registra la solución.
-    La respuesta no puede superar a la resolución. El SLA es global para el ticket y no se pausa por esperas.
+<?php
+$horasMaximas = 168; // Una semana: cubre de sobra los SLA y OLA operativos.
+$opcionesHoras = static function (string $valor, bool $pendiente) use ($horasMaximas): string {
+    $html = $pendiente ? '<option value=""' . ($valor === '' ? ' selected' : '') . '>—</option>' : '';
+    for ($h = 0; $h <= $horasMaximas; $h++) {
+        $html .= '<option value="' . $h . '"' . ($valor !== '' && (int)$valor === $h ? ' selected' : '') . '>' . $h . '</option>';
+    }
+    if ($valor !== '' && (int)$valor > $horasMaximas) {
+        $html .= '<option value="' . (int)$valor . '" selected>' . (int)$valor . '</option>';
+    }
+    return $html;
+};
+$opcionesMinutos = static function (string $valor, bool $pendiente): string {
+    $html = $pendiente ? '<option value=""' . ($valor === '' ? ' selected' : '') . '>—</option>' : '';
+    for ($m = 0; $m < 60; $m += 5) {
+        $html .= '<option value="' . $m . '"' . ($valor !== '' && (int)$valor === $m ? ' selected' : '') . '>' . str_pad((string)$m, 2, '0', STR_PAD_LEFT) . '</option>';
+    }
+    if ($valor !== '' && (int)$valor % 5 !== 0) {
+        $html .= '<option value="' . (int)$valor . '" selected>' . str_pad((string)(int)$valor, 2, '0', STR_PAD_LEFT) . '</option>';
+    }
+    return $html;
+};
+
+// Grupo de horas + minutos con su equivalencia legible.
+$campoTiempo = static function (
+    int $idPrioridad,
+    string $clave,
+    string $etiqueta,
+    string $valor,
+    bool $requerido,
+    bool $pendiente
+) use ($opcionesHoras, $opcionesMinutos): string {
+    $horasVal   = $valor === '' ? '' : (string)intdiv((int)$valor, 60);
+    $minutosVal = $valor === '' ? '' : (string)((int)$valor % 60);
+    $equivalente = $valor === '' ? 'Pendiente de definición.' : '= ' . formato_minutos((int)$valor);
+    $nombreBase  = 'reglas[' . $idPrioridad . '][' . $clave;
+
+    return '<div class="input-group input-group-sm regla-tiempo" data-campo="' . esc($clave) . '">'
+        . '<select class="form-select regla-horas" name="' . $nombreBase . '_h]"'
+        . ' aria-label="' . esc($etiqueta) . ': horas"' . ($requerido ? ' required' : '') . '>'
+        . $opcionesHoras($horasVal, $pendiente)
+        . '</select>'
+        . '<span class="input-group-text">h</span>'
+        . '<select class="form-select regla-minutos" name="' . $nombreBase . '_m]"'
+        . ' aria-label="' . esc($etiqueta) . ': minutos"' . ($requerido ? ' required' : '')
+        . ($pendiente && $valor === '' ? ' disabled' : '') . '>'
+        . $opcionesMinutos($minutosVal, $pendiente)
+        . '</select>'
+        . '<span class="input-group-text">min</span>'
+        . '</div>'
+        . '<div class="form-text regla-equivalente">' . esc($equivalente) . '</div>';
+};
+?>
+
+<h6 class="fw-bold mb-1">
+    <span class="badge bg-primary me-1">1</span>SLA del ticket
+</h6>
+<p class="text-muted small mb-2">
+    Plazo global desde la creación hasta la solución. Corre 24/7 y no se pausa por esperas ni por cambios de nivel.
+    La respuesta se mide hasta la primera asignación y no puede superar a la resolución.
 </p>
 
 <div class="table-responsive">
-    <table class="table table-sm align-middle mb-0">
+    <table class="table table-sm align-middle mb-0" data-tabla="sla">
         <thead class="table-light">
             <tr>
-                <th>Prioridad</th>
-                <th class="text-center" style="width: 120px;">Respuesta (min)</th>
-                <th class="text-center" style="width: 120px;">Resolución (min)</th>
-                <th class="text-center" style="width: 105px;">OLA N1 (min)</th>
-                <th class="text-center" style="width: 105px;">OLA N2 (min)</th>
-                <th class="text-center" style="width: 105px;">OLA N3 (min)</th>
-                <th class="text-muted small">Equivale a</th>
+                <th style="width: 9rem;">Prioridad</th>
+                <th>Respuesta <span class="text-danger">*</span></th>
+                <th>Resolución <span class="text-danger">*</span></th>
             </tr>
         </thead>
         <tbody>
@@ -96,37 +152,50 @@ $activo       = $esEdicion ? (int)$politica['activo'] === 1 : true;
                     $regla       = $reglas[$idPrioridad] ?? null;
                     $respuesta   = $regla !== null ? (int)$regla['minutos_respuesta'] : (int)round((int)$prioridad['tiempo_sla_minutos'] * 0.25);
                     $resolucion  = $regla !== null ? (int)$regla['minutos_resolucion'] : (int)$prioridad['tiempo_sla_minutos'];
-                    $olaN1       = $regla !== null && array_key_exists('minutos_ola_n1', $regla) && $regla['minutos_ola_n1'] !== null ? (int)$regla['minutos_ola_n1'] : '';
-                    $olaN2       = $regla !== null && array_key_exists('minutos_ola_n2', $regla) && $regla['minutos_ola_n2'] !== null ? (int)$regla['minutos_ola_n2'] : '';
-                    $olaN3       = $regla !== null && array_key_exists('minutos_ola_n3', $regla) && $regla['minutos_ola_n3'] !== null ? (int)$regla['minutos_ola_n3'] : '';
                 ?>
-                <tr>
+                <tr data-prioridad="<?= $idPrioridad ?>">
                     <td class="fw-semibold"><?= esc($prioridad['nombre']) ?></td>
-                    <td>
-                        <input type="number" class="form-control form-control-sm text-center regla-minuto"
-                               name="reglas[<?= $idPrioridad ?>][respuesta]"
-                               min="0" max="525600" step="1" required
-                               value="<?= $respuesta ?>">
-                    </td>
-                    <td>
-                        <input type="number" class="form-control form-control-sm text-center regla-minuto"
-                               name="reglas[<?= $idPrioridad ?>][resolucion]"
-                               min="1" max="525600" step="1" required
-                               value="<?= $resolucion ?>">
-                    </td>
-                    <?php foreach ([1 => $olaN1, 2 => $olaN2, 3 => $olaN3] as $nivel => $valorOla): ?>
-                        <td>
-                            <input type="number" class="form-control form-control-sm text-center regla-minuto"
-                                   name="reglas[<?= $idPrioridad ?>][ola_n<?= $nivel ?>]"
-                                   min="1" max="525600" step="1"
-                                   placeholder="Pendiente"
-                                   value="<?= esc((string)$valorOla) ?>">
-                        </td>
-                    <?php endforeach; ?>
-                    <td class="text-muted small">
-                        SLA: <?= formato_minutos($resolucion) ?>
-                        <div class="text-muted">OLA se mide desde el ingreso al nivel; vacío = pendiente.</div>
-                    </td>
+                    <td><?= $campoTiempo($idPrioridad, 'respuesta', 'Respuesta', (string)$respuesta, true, false) ?></td>
+                    <td><?= $campoTiempo($idPrioridad, 'resolucion', 'Resolución', (string)$resolucion, true, false) ?></td>
+                </tr>
+            <?php endforeach; ?>
+        </tbody>
+    </table>
+</div>
+
+<h6 class="fw-bold mt-4 mb-1">
+    <span class="badge bg-primary me-1">2</span>OLA por nivel de atención
+</h6>
+<p class="text-muted small mb-2">
+    Plazo interno de cada atención por nivel. Inicia al entrar al nivel, aunque todavía no haya técnico asignado.
+    Reasignar dentro del mismo nivel no reinicia la atención; escalar abre una nueva.
+    Si un nivel queda sin horas, su OLA queda pendiente: no se generan plazos ni alertas OLA.
+</p>
+
+<div class="table-responsive">
+    <table class="table table-sm align-middle mb-0" data-tabla="ola">
+        <thead class="table-light">
+            <tr>
+                <th style="width: 9rem;">Prioridad</th>
+                <th>OLA N1</th>
+                <th>OLA N2</th>
+                <th>OLA N3</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php foreach ($prioridades as $prioridad): ?>
+                <?php
+                    $idPrioridad = (int)$prioridad['id_prioridad'];
+                    $regla       = $reglas[$idPrioridad] ?? null;
+                    $olaN1 = $regla !== null && array_key_exists('minutos_ola_n1', $regla) && $regla['minutos_ola_n1'] !== null ? (int)$regla['minutos_ola_n1'] : '';
+                    $olaN2 = $regla !== null && array_key_exists('minutos_ola_n2', $regla) && $regla['minutos_ola_n2'] !== null ? (int)$regla['minutos_ola_n2'] : '';
+                    $olaN3 = $regla !== null && array_key_exists('minutos_ola_n3', $regla) && $regla['minutos_ola_n3'] !== null ? (int)$regla['minutos_ola_n3'] : '';
+                ?>
+                <tr data-prioridad="<?= $idPrioridad ?>">
+                    <td class="fw-semibold"><?= esc($prioridad['nombre']) ?></td>
+                    <td><?= $campoTiempo($idPrioridad, 'ola_n1', 'OLA N1', (string)$olaN1, false, true) ?></td>
+                    <td><?= $campoTiempo($idPrioridad, 'ola_n2', 'OLA N2', (string)$olaN2, false, true) ?></td>
+                    <td><?= $campoTiempo($idPrioridad, 'ola_n3', 'OLA N3', (string)$olaN3, false, true) ?></td>
                 </tr>
             <?php endforeach; ?>
         </tbody>
@@ -136,8 +205,71 @@ $activo       = $esEdicion ? (int)$politica['activo'] === 1 : true;
 <div class="alert alert-info d-flex gap-2 mt-3 mb-0 py-2">
     <i class="bi bi-info-circle-fill"></i>
     <div class="small">
-        El OLA se configura por prioridad y nivel y es independiente del SLA global.
-        Si un valor queda vacío, la visita de ese nivel no tendrá objetivo OLA y no generará alertas de OLA.
-        El vencimiento efectivo nunca supera la fecha de vencimiento del SLA del ticket.
+        El OLA es independiente del SLA global y se configura por prioridad y nivel de atención.
+        El vencimiento efectivo de la atención nunca supera la fecha de vencimiento del SLA del ticket.
     </div>
 </div>
+
+<script>
+(() => {
+    const modal = document.currentScript ? document.currentScript.closest('.modal') : null;
+    const raiz = modal || document;
+
+    // Formatea minutos igual que el helper PHP (días, horas y minutos).
+    const formato = (minutos) => {
+        minutos = Math.max(0, parseInt(minutos, 10) || 0);
+        const dias = Math.floor(minutos / 1440);
+        const horas = Math.floor((minutos % 1440) / 60);
+        const mins = minutos % 60;
+        const partes = [];
+        if (dias) partes.push(dias + (dias === 1 ? ' día' : ' días'));
+        if (horas) partes.push(horas + ' h');
+        if (mins || (!dias && !horas)) partes.push(mins + ' min');
+        return partes.join(' ');
+    };
+
+    const leer = (grupo) => {
+        if (!grupo) return null;
+        const horas = grupo.querySelector('.regla-horas');
+        if (!horas || horas.value === '') return null;
+        const minutos = grupo.querySelector('.regla-minutos');
+        return (parseInt(horas.value, 10) || 0) * 60 + (parseInt(minutos ? minutos.value : '0', 10) || 0);
+    };
+
+    const actualizar = () => {
+        raiz.querySelectorAll('.regla-tiempo').forEach((grupo) => {
+            const horas = grupo.querySelector('.regla-horas');
+            const minutos = grupo.querySelector('.regla-minutos');
+            if (minutos) {
+                if (horas.value === '') {
+                    minutos.disabled = true;
+                } else {
+                    minutos.disabled = false;
+                    if (minutos.value === '') minutos.value = '0';
+                }
+            }
+            const equivalente = grupo.parentElement.querySelector('.regla-equivalente');
+            if (equivalente) {
+                const valor = leer(grupo);
+                equivalente.textContent = valor == null ? 'Pendiente de definición.' : '= ' + formato(valor);
+            }
+        });
+
+        // La respuesta no puede superar a la resolución.
+        raiz.querySelectorAll('tr[data-prioridad]').forEach((fila) => {
+            const grupoRespuesta = fila.querySelector('[data-campo="respuesta"]');
+            if (!grupoRespuesta) return;
+            const horasRespuesta = grupoRespuesta.querySelector('.regla-horas');
+            const respuesta = leer(grupoRespuesta);
+            const resolucion = leer(fila.querySelector('[data-campo="resolucion"]'));
+            const invalido = respuesta != null && resolucion != null && respuesta > resolucion;
+            horasRespuesta.setCustomValidity(invalido ? 'La respuesta no puede superar a la resolución.' : '');
+            horasRespuesta.classList.toggle('is-invalid', invalido);
+        });
+    };
+
+    raiz.addEventListener('change', actualizar);
+    raiz.addEventListener('input', actualizar);
+    actualizar();
+})();
+</script>

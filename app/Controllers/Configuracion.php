@@ -22,6 +22,9 @@ use Config\Enrutamiento;
  */
 class Configuracion extends BaseController
 {
+    /** Tope de un plazo en minutos (un año). */
+    private const MAX_MINUTOS = 525600;
+
     private function soloAdmin()
     {
         $session = session();
@@ -35,6 +38,55 @@ class Configuracion extends BaseController
         $valor = trim((string)$this->request->getPost($clave));
         $fecha = \DateTime::createFromFormat('Y-m-d', $valor);
         return ($fecha && $fecha->format('Y-m-d') === $valor) ? $valor : null;
+    }
+
+    /**
+     * Convierte un plazo enviado como horas + minutos a minutos totales.
+     *
+     * Los plazos opcionales (OLA) devuelven null cuando las horas quedan
+     * vacías, que es la señal de "pendiente de definición". Se acepta también
+     * el formato anterior de un único campo en minutos para no romper un
+     * formulario que estuviera abierto durante el despliegue.
+     *
+     * @param array<string, mixed>|null $fila
+     */
+    private function minutosRegla($fila, string $campo, bool $opcional): ?int
+    {
+        if (!is_array($fila)) {
+            return $opcional ? null : -1;
+        }
+
+        if (array_key_exists($campo . '_h', $fila) || array_key_exists($campo . '_m', $fila)) {
+            $horas   = trim((string)($fila[$campo . '_h'] ?? ''));
+            $minutos = trim((string)($fila[$campo . '_m'] ?? ''));
+
+            if ($horas === '') {
+                return $opcional ? null : -1;
+            }
+            if (!ctype_digit($horas)) {
+                return -1;
+            }
+            if ($minutos === '') {
+                $minutos = '0';
+            }
+            if (!ctype_digit($minutos) || (int)$minutos > 59) {
+                return -1;
+            }
+
+            $total = (int)$horas * 60 + (int)$minutos;
+            return $total > self::MAX_MINUTOS ? -1 : $total;
+        }
+
+        $texto = trim((string)($fila[$campo] ?? ''));
+        if ($texto === '') {
+            return $opcional ? null : -1;
+        }
+        if (!ctype_digit($texto)) {
+            return -1;
+        }
+
+        $total = (int)$texto;
+        return $total > self::MAX_MINUTOS ? -1 : $total;
     }
 
     private function estaVigente(array $politica): bool
@@ -164,11 +216,17 @@ class Configuracion extends BaseController
         foreach ($prioridades as $prioridad) {
             $idPrioridad = (int)$prioridad['id_prioridad'];
             $fila        = $reglasPost[$idPrioridad] ?? null;
-            $respuesta   = is_array($fila) ? (int)($fila['respuesta'] ?? -1) : -1;
-            $resolucion  = is_array($fila) ? (int)($fila['resolucion'] ?? -1) : -1;
 
-            if ($respuesta < 0 || $resolucion < 1) {
-                session()->setFlashdata('error', "Completa los minutos de respuesta y resolución para la prioridad {$prioridad['nombre']}.");
+            // Horas + minutos de los desplegables; se guardan siempre en minutos.
+            $respuesta  = $this->minutosRegla($fila, 'respuesta', false);
+            $resolucion = $this->minutosRegla($fila, 'resolucion', false);
+
+            if ($respuesta === null || $respuesta < 0 || $respuesta > self::MAX_MINUTOS) {
+                session()->setFlashdata('error', "Completa las horas y minutos de respuesta para la prioridad {$prioridad['nombre']}.");
+                return redirect()->to('/configuracion');
+            }
+            if ($resolucion === null || $resolucion < 1 || $resolucion > self::MAX_MINUTOS) {
+                session()->setFlashdata('error', "Completa las horas y minutos de resolución para la prioridad {$prioridad['nombre']}.");
                 return redirect()->to('/configuracion');
             }
             if ($respuesta > $resolucion) {
@@ -176,20 +234,20 @@ class Configuracion extends BaseController
                 return redirect()->to('/configuracion');
             }
 
-            // El OLA es opcional por nivel: vacío = pendiente de definición.
+            // El OLA es opcional por nivel: sin horas = pendiente de definición.
             // No se rellenan valores por defecto ni porcentajes.
             $olas = [];
             foreach ([1 => 'ola_n1', 2 => 'ola_n2', 3 => 'ola_n3'] as $nivel => $campo) {
-                $texto = is_array($fila) ? trim((string)($fila[$campo] ?? '')) : '';
-                if ($texto === '') {
+                $minutos = $this->minutosRegla($fila, $campo, true);
+                if ($minutos === null) {
                     $olas[$nivel] = null;
                     continue;
                 }
-                if (!ctype_digit($texto) || (int)$texto < 1 || (int)$texto > 525600) {
-                    session()->setFlashdata('error', "El OLA N{$nivel} de la prioridad {$prioridad['nombre']} debe ser un número entero mayor que 0, o quedar vacío si aún no está definido.");
+                if ($minutos < 1 || $minutos > self::MAX_MINUTOS) {
+                    session()->setFlashdata('error', "El OLA N{$nivel} de la prioridad {$prioridad['nombre']} debe ser mayor que 0, o quedar vacío si aún no está definido.");
                     return redirect()->to('/configuracion');
                 }
-                $olas[$nivel] = (int)$texto;
+                $olas[$nivel] = $minutos;
             }
 
             $reglas[] = [
@@ -260,7 +318,7 @@ class Configuracion extends BaseController
             return redirect()->to('/configuracion');
         }
 
-        session()->setFlashdata('success', 'Política de SLA/OLA guardada. Los tickets nuevos conservan su snapshot; los históricos no se modifican.');
+        session()->setFlashdata('success', 'Política de SLA/OLA guardada. Los tickets nuevos conservan su configuración original; los históricos no se modifican.');
         return redirect()->to('/configuracion');
     }
 

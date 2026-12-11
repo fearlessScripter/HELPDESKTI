@@ -8,7 +8,11 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
 
 <?= $this->section('estilos') ?>
 <style>
-    .regla-minuto { min-width: 105px; }
+    /* Plazos: cada valor se edita con desplegables de horas y minutos */
+    .regla-tiempo { max-width: 22rem; }
+    .regla-tiempo .form-select { min-width: 4.25rem; }
+    .regla-tiempo .input-group-text { background: #f8f9fa; }
+    .regla-equivalente { font-size: .75rem; }
     .tabla-politicas td, .tabla-politicas th { vertical-align: middle; }
     .motivo-resumen { overflow-wrap: anywhere; }
     /* Mismo dorado del rol Administrador para el peso máximo de un área */
@@ -70,7 +74,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                             <div class="col-md-4">
                                 <label class="form-label fw-semibold" for="meta_ola">Meta de cumplimiento OLA (%)</label>
                                 <input type="number" class="form-control" id="meta_ola" name="meta_ola" min="1" max="100" value="<?= (int)$metaOla ?>" required>
-                                <div class="form-text">Sobre las visitas OLA cerradas o vencidas que tengan un plazo configurado.</div>
+                                <div class="form-text">Sobre las atenciones por nivel cerradas o vencidas que tengan un plazo configurado.</div>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label fw-semibold" for="aviso_sla">Aviso "SLA por vencer" (%)</label>
@@ -133,7 +137,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                         </div>
 
                         <div class="col-lg-4">
-                            <h6 class="fw-semibold small text-uppercase text-muted mb-2">OLA por visita de nivel</h6>
+                            <h6 class="fw-semibold small text-uppercase text-muted mb-2">OLA por nivel de atención</h6>
                             <p class="small mb-2">
                                 Se configura por política, prioridad y nivel (N1/N2/N3). No se calcula con porcentajes.
                             </p>
@@ -145,12 +149,12 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                     <span>Reasignar mismo nivel</span><span class="badge bg-secondary">No reinicia</span>
                                 </li>
                                 <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                                    <span>Escalar</span><span class="badge bg-warning text-dark">Nueva visita</span>
+                                    <span>Escalar</span><span class="badge bg-warning text-dark">Nueva atención</span>
                                 </li>
                             </ul>
                             <div class="small text-muted mt-2">
                                 Vencimiento efectivo = mínimo entre OLA configurado y SLA global. Sin OLA configurado,
-                                la visita queda pendiente y no genera alertas OLA.
+                                la atención queda pendiente y no genera alertas OLA.
                             </div>
                         </div>
                     </div>
@@ -430,29 +434,27 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
 
 <!-- Modal Nueva política -->
 <div class="modal fade" id="modalNuevaPolitica" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <form action="<?= base_url('/configuracion/sla/guardar') ?>" method="post">
-                <?= csrf_field() ?>
-                <input type="hidden" name="id_politica" value="0">
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold">Nueva política de SLA</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-                </div>
-                <div class="modal-body">
-                    <?= view('configuracion/_form_politica', [
-                        'politica'    => null,
-                        'areas'       => $areas,
-                        'prioridades' => $prioridades,
-                        'idPrefijo'   => 'nueva',
-                    ]) ?>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="submit" class="btn btn-primary fw-bold">Guardar política</button>
-                </div>
-            </form>
-        </div>
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <form class="modal-content" action="<?= base_url('/configuracion/sla/guardar') ?>" method="post">
+            <?= csrf_field() ?>
+            <input type="hidden" name="id_politica" value="0">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold">Nueva política de SLA y OLA</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <?= view('configuracion/_form_politica', [
+                    'politica'    => null,
+                    'areas'       => $areas,
+                    'prioridades' => $prioridades,
+                    'idPrefijo'   => 'nueva',
+                ]) ?>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary fw-bold">Guardar política</button>
+            </div>
+        </form>
     </div>
 </div>
 
@@ -460,29 +462,27 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
 <?php foreach ($politicas as $politica): ?>
 <?php $idP = (int)$politica['id_politica']; ?>
 <div class="modal fade" id="modalEditarPolitica<?= $idP ?>" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <form action="<?= base_url('/configuracion/sla/guardar') ?>" method="post">
-                <?= csrf_field() ?>
-                <input type="hidden" name="id_politica" value="<?= $idP ?>">
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold">Editar política</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-                </div>
-                <div class="modal-body">
-                    <?= view('configuracion/_form_politica', [
-                        'politica'    => $politica,
-                        'areas'       => $areas,
-                        'prioridades' => $prioridades,
-                        'idPrefijo'   => 'editar' . $idP,
-                    ]) ?>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="submit" class="btn btn-primary fw-bold">Guardar cambios</button>
-                </div>
-            </form>
-        </div>
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <form class="modal-content" action="<?= base_url('/configuracion/sla/guardar') ?>" method="post">
+            <?= csrf_field() ?>
+            <input type="hidden" name="id_politica" value="<?= $idP ?>">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold">Editar política de SLA y OLA</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <?= view('configuracion/_form_politica', [
+                    'politica'    => $politica,
+                    'areas'       => $areas,
+                    'prioridades' => $prioridades,
+                    'idPrefijo'   => 'editar' . $idP,
+                ]) ?>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary fw-bold">Guardar cambios</button>
+            </div>
+        </form>
     </div>
 </div>
 <?php endforeach; ?>
