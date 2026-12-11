@@ -13,6 +13,7 @@ use App\Models\PrioridadModel;
 use App\Models\TicketAsignacionModel;
 use App\Models\TicketProveedorModel;
 use App\Models\MotivoEsperaModel;
+use App\Models\TicketPausaSolicitudModel;
 use App\Libraries\Notificador;
 use App\Libraries\AsignadorTickets;
 use App\Libraries\CicloVida;
@@ -31,6 +32,7 @@ class Tickets extends BaseController
     protected TicketAsignacionModel $asignacionModel;
     protected TicketProveedorModel $proveedorModel;
     protected MotivoEsperaModel $motivoEsperaModel;
+    protected TicketPausaSolicitudModel $pausaSolicitudModel;
     protected CicloVida $cicloVida;
     protected PoliticasSla $politicasSla;
 
@@ -50,6 +52,7 @@ class Tickets extends BaseController
         $this->asignacionModel   = new TicketAsignacionModel();
         $this->proveedorModel    = new TicketProveedorModel();
         $this->motivoEsperaModel = new MotivoEsperaModel();
+        $this->pausaSolicitudModel = new TicketPausaSolicitudModel();
         $this->cicloVida         = new CicloVida();
         $this->politicasSla      = new PoliticasSla();
     }
@@ -463,6 +466,9 @@ class Tickets extends BaseController
         $data['esperaAbierta']  = $this->cicloVida->esperaAbierta((int)$ticket['id_ticket']);
         $data['minutosEspera']  = $this->cicloVida->minutosEspera((int)$ticket['id_ticket']);
         $data['motivosEspera']  = $this->motivoEsperaModel->getManuales();
+        $data['solicitudPausa'] = in_array($data['rol'], ['Administrador', 'Técnico'], true)
+            ? $this->pausaSolicitudModel->pendientePorTicket((int)$ticket['id_ticket'])
+            : null;
 
         // El solicitante no ve la prioridad: se quita del registro "Ticket creado con prioridad x como estaba antes"
         // (el historial guardado no cambia, el administrador y el técnico lo siguen viendo completo)
@@ -978,14 +984,22 @@ class Tickets extends BaseController
     /**
      * Pone el ticket En Proceso en espera (usuario, repuestos, autorización...).
      * La espera es un subregistro: el estado principal sigue siendo En Proceso.
+     *
+     * A partir de este flujo solo el Administrador puede ejecutar la pausa.
+     * El Técnico debe solicitarla y esperar la aprobación.
      */
     public function ponerEnEspera()
     {
         $data = $this->getSessionData();
         if (!$data) return redirect()->to('/auth');
 
-        if (!in_array($data['rol'], ['Administrador', 'Técnico'], true)) {
-            session()->setFlashdata('error', 'No tienes permiso para poner un ticket en espera.');
+        // Se rechaza siempre, incluso si el técnico envía el POST directamente.
+        if ($data['rol'] === 'Técnico') {
+            session()->setFlashdata('error', 'Para pausar el ticket debes solicitar la pausa al administrador.');
+            return redirect()->back();
+        }
+        if ($data['rol'] !== 'Administrador') {
+            session()->setFlashdata('error', 'Solo los administradores pueden poner un ticket en espera.');
             return redirect()->back();
         }
 
@@ -1000,10 +1014,6 @@ class Tickets extends BaseController
         }
         if ((int)$ticket['id_estado'] !== 2) {
             session()->setFlashdata('error', 'Solo se puede poner en espera un ticket En Proceso.');
-            return redirect()->back();
-        }
-        if ($data['rol'] === 'Técnico' && (int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
-            session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede ponerlo en espera.');
             return redirect()->back();
         }
 
@@ -1028,16 +1038,332 @@ class Tickets extends BaseController
                 . " El estado principal sigue siendo En Proceso."
         );
 
-        if ($data['rol'] === 'Técnico') {
-            $this->notificador->enviarAAdministradores(
-                "El ticket #{$ticket['codigo_ticket']} quedó en espera: {$motivo['nombre']}.",
-                'info',
-                $idTicket
-            );
-        }
-
         session()->setFlashdata('success', 'Ticket puesto en espera. El tiempo de espera quedará registrado en el ciclo de vida.');
         return redirect()->to('/tickets/detalles/' . $idTicket);
+    }
+
+    /**
+     * El técnico dueño solicita al Administrador que pause el ticket.
+     * La solicitud no cambia el estado ni abre una espera todavía.
+     */
+    public function solicitarPausa()
+    {
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+
+        if ($data['rol'] !== 'Técnico') {
+            session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede solicitar la pausa.');
+            return redirect()->back();
+        }
+
+        $idTicket = (int)$this->request->getPost('id_ticket');
+        $idMotivo = (int)$this->request->getPost('id_motivo');
+        $detalle  = mb_substr(trim((string)$this->request->getPost('detalle')), 0, 1000);
+
+        $ticket = $this->ticketModel->find($idTicket);
+        if (!$ticket) {
+            session()->setFlashdata('error', 'Ticket no encontrado.');
+            return redirect()->back();
+        }
+        if ((int)$ticket['id_estado'] !== 2) {
+            session()->setFlashdata('error', 'Solo se puede solicitar la pausa de un ticket En Proceso.');
+            return redirect()->back();
+        }
+        if ((int)$ticket['id_tecnico_asignado'] !== $data['id_usuario']) {
+            session()->setFlashdata('error', 'Solo el técnico dueño del ticket puede solicitar la pausa.');
+            return redirect()->back();
+        }
+        if ($this->cicloVida->esperaAbierta($idTicket) !== null) {
+            session()->setFlashdata('error', 'El ticket ya tiene una espera abierta.');
+            return redirect()->back();
+        }
+
+        $motivo = $this->motivoEsperaModel->find($idMotivo);
+        if (!$motivo || (int)($motivo['activo'] ?? 0) !== 1 || (int)($motivo['es_sistema'] ?? 0) === 1) {
+            session()->setFlashdata('error', 'Selecciona un motivo de espera válido.');
+            return redirect()->back();
+        }
+
+        $db = \Config\Database::connect();
+        $db->transBegin();
+
+        try {
+            // Bloquear el ticket serializa dos solicitudes simultáneas del mismo
+            // técnico y evita que queden dos solicitudes pendientes.
+            $ticketBloqueado = $db->query(
+                'SELECT id_ticket, id_estado, id_tecnico_asignado FROM tickets WHERE id_ticket = ? FOR UPDATE',
+                [$idTicket]
+            )->getRowArray();
+
+            if (!$ticketBloqueado
+                || (int)$ticketBloqueado['id_estado'] !== 2
+                || (int)$ticketBloqueado['id_tecnico_asignado'] !== (int)$data['id_usuario']) {
+                throw new \DomainException('El ticket ya no está En Proceso o no está asignado a ti.');
+            }
+            if ($this->cicloVida->esperaAbierta($idTicket) !== null) {
+                throw new \DomainException('El ticket ya tiene una espera abierta.');
+            }
+            $pendientes = $db->query(
+                'SELECT id_solicitud FROM ticket_pausas_solicitudes
+                 WHERE id_ticket = ? AND estado = ? LIMIT 1 FOR UPDATE',
+                [$idTicket, 'pendiente']
+            )->getRowArray();
+            if ($pendientes !== null) {
+                throw new \DomainException('Ya existe una solicitud de pausa pendiente para este ticket.');
+            }
+
+            $now = date('Y-m-d H:i:s');
+            $nueva = $this->pausaSolicitudModel->insert([
+                'id_ticket'       => $idTicket,
+                'id_tecnico'      => $data['id_usuario'],
+                'id_motivo'       => $idMotivo,
+                'detalle'         => $detalle !== '' ? $detalle : null,
+                'estado'          => 'pendiente',
+                'fecha_solicitud' => $now,
+            ], true);
+            if ($nueva === false) {
+                throw new \RuntimeException('No se pudo registrar la solicitud.');
+            }
+
+            $registrada = $this->historialModel->registrarAccion(
+                $idTicket,
+                $data['id_usuario'],
+                'Pausa Solicitada',
+                "El técnico {$data['nombre']} solicitó pausar el ticket por «{$motivo['nombre']}»."
+                    . ($detalle !== '' ? " Detalle: {$detalle}." : '')
+                    . ' Queda a la espera de la aprobación del administrador.'
+            );
+            if (!$registrada) {
+                throw new \RuntimeException('No se pudo registrar la solicitud en el historial.');
+            }
+
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            log_message('error', 'No se pudo registrar la solicitud de pausa del ticket ' . $idTicket . ': ' . $e->getMessage());
+            session()->setFlashdata('error', $e instanceof \DomainException
+                ? $e->getMessage()
+                : 'No se pudo registrar la solicitud de pausa. Inténtalo nuevamente.');
+            return redirect()->back();
+        }
+
+        $this->notificador->enviarAAdministradores(
+            "El técnico solicitó pausar el ticket #{$ticket['codigo_ticket']}: {$motivo['nombre']}.",
+            'alerta',
+            $idTicket
+        );
+
+        session()->setFlashdata('success', 'Solicitud de pausa enviada. El ticket seguirá En Proceso hasta que el administrador la apruebe.');
+        return redirect()->to('/tickets/detalles/' . $idTicket);
+    }
+
+    /**
+     * El Administrador aprueba una solicitud de pausa: abre la espera real,
+     * la vincula a la solicitud, registra el historial y notifica.
+     */
+    public function aprobarPausa()
+    {
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+
+        if ($data['rol'] !== 'Administrador') {
+            session()->setFlashdata('error', 'Solo los administradores pueden aprobar una solicitud de pausa.');
+            return redirect()->back();
+        }
+
+        $idSolicitud = (int)$this->request->getPost('id_solicitud');
+        $db          = \Config\Database::connect();
+        $db->transBegin();
+
+        try {
+            $solicitud = $db->query(
+                'SELECT * FROM ticket_pausas_solicitudes WHERE id_solicitud = ? FOR UPDATE',
+                [$idSolicitud]
+            )->getRowArray();
+
+            if (!$solicitud) {
+                throw new \DomainException('La solicitud de pausa no existe.');
+            }
+            if (($solicitud['estado'] ?? '') !== 'pendiente') {
+                throw new \DomainException('La solicitud ya fue aprobada o rechazada.');
+            }
+
+            $ticket = $db->query(
+                'SELECT * FROM tickets WHERE id_ticket = ? FOR UPDATE',
+                [(int)$solicitud['id_ticket']]
+            )->getRowArray();
+
+            if (!$ticket) {
+                throw new \DomainException('El ticket asociado ya no existe.');
+            }
+            if ((int)$ticket['id_estado'] !== 2) {
+                throw new \DomainException('Solo se puede aprobar la pausa de un ticket En Proceso.');
+            }
+            if ((int)$ticket['id_tecnico_asignado'] !== (int)$solicitud['id_tecnico']) {
+                throw new \DomainException('El ticket ya no está asignado al técnico que solicitó la pausa.');
+            }
+            if ($this->cicloVida->esperaAbierta((int)$solicitud['id_ticket']) !== null) {
+                throw new \DomainException('El ticket ya tiene una espera abierta.');
+            }
+
+            $now    = date('Y-m-d H:i:s');
+            $espera = $this->cicloVida->ponerEnEspera(
+                (int)$solicitud['id_ticket'],
+                (int)$solicitud['id_motivo'],
+                $solicitud['detalle'] !== null ? (string)$solicitud['detalle'] : null,
+                $data['id_usuario'],
+                $now
+            );
+            if (!$espera['ok'] || $espera['id_espera'] === null) {
+                throw new \DomainException($espera['mensaje']);
+            }
+
+            $actualizada = $this->pausaSolicitudModel->update($idSolicitud, [
+                'estado'           => 'aprobada',
+                'id_admin'         => $data['id_usuario'],
+                'fecha_resolucion' => $now,
+                'id_espera'        => (int)$espera['id_espera'],
+            ]);
+            if ($actualizada === false) {
+                throw new \RuntimeException('No se pudo actualizar la solicitud.');
+            }
+
+            $motivo = $this->motivoEsperaModel->find((int)$solicitud['id_motivo']);
+            $nombreMotivo = $motivo['nombre'] ?? 'motivo registrado';
+
+            $registrada = $this->historialModel->registrarAccion(
+                (int)$solicitud['id_ticket'],
+                $data['id_usuario'],
+                'Pausa Aprobada',
+                "El administrador {$data['nombre']} aprobó la pausa solicitada por el técnico. "
+                    . "El ticket quedó en espera por «{$nombreMotivo}» y el estado principal sigue siendo En Proceso."
+            );
+            if (!$registrada) {
+                throw new \RuntimeException('No se pudo registrar la aprobación en el historial.');
+            }
+
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            log_message('error', 'No se pudo aprobar la solicitud de pausa ' . $idSolicitud . ': ' . $e->getMessage());
+            session()->setFlashdata('error', $e instanceof \DomainException
+                ? $e->getMessage()
+                : 'No se pudo aprobar la solicitud de pausa. Inténtalo nuevamente.');
+            return redirect()->back();
+        }
+
+        $this->notificador->enviar(
+            (int)$solicitud['id_tecnico'],
+            "Se aprobó tu solicitud de pausa para el ticket #{$ticket['codigo_ticket']}. Quedó en espera por «{$nombreMotivo}».",
+            'info',
+            (int)$solicitud['id_ticket']
+        );
+        $this->notificador->enviar(
+            (int)$ticket['id_solicitante'],
+            "El ticket #{$ticket['codigo_ticket']} quedó temporalmente en espera por «{$nombreMotivo}». El equipo retomará la atención.",
+            'info',
+            (int)$solicitud['id_ticket']
+        );
+
+        session()->setFlashdata('success', 'Solicitud aprobada. El ticket quedó en espera y se notificó al técnico y al solicitante.');
+        return redirect()->back();
+    }
+
+    /**
+     * El Administrador rechaza una solicitud de pausa. El motivo es obligatorio.
+     */
+    public function rechazarPausa()
+    {
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+
+        if ($data['rol'] !== 'Administrador') {
+            session()->setFlashdata('error', 'Solo los administradores pueden rechazar una solicitud de pausa.');
+            return redirect()->back();
+        }
+
+        $idSolicitud   = (int)$this->request->getPost('id_solicitud');
+        $motivoRechazo = mb_substr(trim((string)$this->request->getPost('motivo_rechazo')), 0, 2000);
+
+        if ($motivoRechazo === '') {
+            session()->setFlashdata('error', 'Debes indicar el motivo del rechazo.');
+            return redirect()->back();
+        }
+
+        $db = \Config\Database::connect();
+        $db->transBegin();
+
+        try {
+            $solicitud = $db->query(
+                'SELECT * FROM ticket_pausas_solicitudes WHERE id_solicitud = ? FOR UPDATE',
+                [$idSolicitud]
+            )->getRowArray();
+
+            if (!$solicitud) {
+                throw new \DomainException('La solicitud de pausa no existe.');
+            }
+            if (($solicitud['estado'] ?? '') !== 'pendiente') {
+                throw new \DomainException('La solicitud ya fue aprobada o rechazada.');
+            }
+
+            $ticket = $this->ticketModel->find((int)$solicitud['id_ticket']);
+            if (!$ticket) {
+                throw new \DomainException('El ticket asociado ya no existe.');
+            }
+
+            $now         = date('Y-m-d H:i:s');
+            $actualizada = $this->pausaSolicitudModel->update($idSolicitud, [
+                'estado'           => 'rechazada',
+                'id_admin'         => $data['id_usuario'],
+                'fecha_resolucion' => $now,
+                'motivo_rechazo'   => $motivoRechazo,
+            ]);
+            if ($actualizada === false) {
+                throw new \RuntimeException('No se pudo actualizar la solicitud.');
+            }
+
+            $registrada = $this->historialModel->registrarAccion(
+                (int)$solicitud['id_ticket'],
+                $data['id_usuario'],
+                'Pausa Rechazada',
+                "El administrador {$data['nombre']} rechazó la solicitud de pausa. Motivo: {$motivoRechazo}"
+            );
+            if (!$registrada) {
+                throw new \RuntimeException('No se pudo registrar el rechazo en el historial.');
+            }
+
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            log_message('error', 'No se pudo rechazar la solicitud de pausa ' . $idSolicitud . ': ' . $e->getMessage());
+            session()->setFlashdata('error', $e instanceof \DomainException
+                ? $e->getMessage()
+                : 'No se pudo rechazar la solicitud de pausa. Inténtalo nuevamente.');
+            return redirect()->back();
+        }
+
+        $this->notificador->enviar(
+            (int)$solicitud['id_tecnico'],
+            "Se rechazó tu solicitud de pausa para el ticket #{$ticket['codigo_ticket']}. Motivo: {$motivoRechazo}",
+            'alerta',
+            (int)$solicitud['id_ticket']
+        );
+
+        session()->setFlashdata('success', 'Solicitud rechazada. Se notificó al técnico con el motivo.');
+        return redirect()->back();
+    }
+
+    /**
+     * Listado de solicitudes de pausa pendientes (solo Administrador).
+     */
+    public function pausasPendientes()
+    {
+        $data = $this->getSessionData();
+        if (!$data) return redirect()->to('/auth');
+        if ($data['rol'] !== 'Administrador') return redirect()->to('/dashboard');
+
+        $data['solicitudes'] = $this->pausaSolicitudModel->pendientes();
+        return view('tickets/pausas_pendientes', $data);
     }
 
     /**

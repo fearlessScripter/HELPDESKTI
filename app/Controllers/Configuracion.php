@@ -8,6 +8,7 @@ use App\Models\MotivoEsperaModel;
 use App\Models\PrioridadModel;
 use App\Models\SlaPoliticaModel;
 use App\Models\SlaPoliticaReglaModel;
+use Config\Enrutamiento;
 
 /**
  * Configuración administrable del sistema (solo Administrador).
@@ -15,8 +16,8 @@ use App\Models\SlaPoliticaReglaModel;
  * Aquí viven las políticas de SLA (con vigencia y alcance por área), el
  * catálogo de áreas con su puntuación, el catálogo de motivos de espera y las
  * metas de los reportes. Los parámetros que afectan la asignación (pesos de
- * prioridad, capacidad y % de OLA) siguen en Config\Enrutamiento para evitar
- * una edición accidental.
+ * prioridad, capacidad y % de OLA) siguen en Config\Enrutamiento; aquí solo se
+ * muestran en modo lectura.
  */
 class Configuracion extends BaseController
 {
@@ -78,6 +79,8 @@ class Configuracion extends BaseController
             'metaSla'    => $config->entero('reportes.meta_sla', 90),
             'metaOla'    => $config->entero('reportes.meta_ola', 90),
             'avisoSla'   => $config->entero('sla.aviso_porcentaje', 75),
+            // Valores técnicos del modelo de niveles, solo para mostrarlos en modo lectura.
+            'enrutamiento' => config(Enrutamiento::class),
         ]);
     }
 

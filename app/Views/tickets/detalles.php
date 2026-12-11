@@ -48,6 +48,11 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                             <i class="bi bi-pause-circle me-1"></i>En espera
                                         </span>
                                     <?php endif; ?>
+                                    <?php if (!empty($solicitudPausa)): ?>
+                                        <span class="badge bg-warning text-dark fs-6 ms-1">
+                                            <i class="bi bi-hourglass-split me-1"></i>Pausa solicitada
+                                        </span>
+                                    <?php endif; ?>
                                 </div>
                             </div>
                             <p class="text-muted mb-0">
@@ -514,41 +519,100 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                             <?php endif; ?>
 
                             <?php
-                                // Poner en espera / reanudar: la espera es un subregistro
-                                // de "En Proceso", por eso solo aparece en ese estado.
-                                $puedeGestionarEspera = (int)$ticket['id_estado'] === 2
-                                    && ($rol === 'Administrador'
-                                        || ($rol === 'Técnico' && (int)$ticket['id_tecnico_asignado'] === (int)$id_usuario));
-                                $esperaEsProveedor = !empty($esperaAbierta) && (int)($esperaAbierta['es_sistema'] ?? 0) === 1;
+                                // Pausa / reanudación: la espera sigue siendo un subregistro de
+                                // "En Proceso". El técnico ya no pausa directamente: solicita la
+                                // pausa y el administrador la aprueba o rechaza.
+                                $estadoActual       = (int)$ticket['id_estado'];
+                                $esTecnicoDuenio    = $rol === 'Técnico' && (int)$ticket['id_tecnico_asignado'] === (int)$id_usuario;
+                                $solicitudPausa     = $solicitudPausa ?? null;
+                                $esperaEsProveedor  = !empty($esperaAbierta) && (int)($esperaAbierta['es_sistema'] ?? 0) === 1;
+                                $puedeReanudar      = $estadoActual === 2
+                                    && ($rol === 'Administrador' || $esTecnicoDuenio)
+                                    && !empty($esperaAbierta);
+                                $puedePausarAdmin   = $estadoActual === 2
+                                    && $rol === 'Administrador'
+                                    && empty($esperaAbierta)
+                                    && empty($solicitudPausa)
+                                    && !empty($motivosEspera);
+                                $puedeSolicitarPausa = $estadoActual === 2
+                                    && $esTecnicoDuenio
+                                    && empty($esperaAbierta)
+                                    && empty($solicitudPausa)
+                                    && !empty($motivosEspera);
                             ?>
-                            <?php if ($puedeGestionarEspera): ?>
-                            <div class="mt-3 pt-3 border-top d-grid gap-2">
-                                <?php if (!empty($esperaAbierta)): ?>
-                                    <?php if ($esperaEsProveedor): ?>
-                                        <div class="alert alert-info small mb-0 py-2">
-                                            <i class="bi bi-building me-1"></i>
-                                            En espera del proveedor<?= !empty($esperaAbierta['motivo_nombre']) ? ' (' . esc($esperaAbierta['motivo_nombre']) . ')' : '' ?>.
-                                            Cierra el caso con proveedor para reanudar la atención.
-                                        </div>
-                                    <?php else: ?>
-                                        <form action="<?= base_url('/tickets/reanudar') ?>" method="post">
-                                            <?= csrf_field() ?>
-                                            <input type="hidden" name="id_ticket" value="<?= (int)$ticket['id_ticket'] ?>">
-                                            <input type="hidden" name="id_espera" value="<?= (int)$esperaAbierta['id_espera'] ?>">
-                                            <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold">
-                                                <i class="bi bi-play-circle me-1"></i> Reanudar atención
-                                            </button>
-                                        </form>
-                                        <div class="small text-muted text-center">
-                                            En espera por «<?= esc($esperaAbierta['motivo_nombre'] ?? 'motivo') ?>» desde <?= esc(fecha_hora($esperaAbierta['fecha_inicio'])) ?>.
-                                        </div>
+
+                            <?php if (!empty($solicitudPausa) && $rol === 'Administrador'): ?>
+                            <div class="mt-3 pt-3 border-top">
+                                <div class="alert alert-warning border-0 small mb-3">
+                                    <div class="fw-bold mb-1"><i class="bi bi-hourglass-split me-1"></i>Pausa solicitada, esperando aprobación</div>
+                                    <div>Solicitada por <strong><?= esc($solicitudPausa['tecnico_nombre'] ?? 'el técnico') ?></strong> el <?= esc(fecha_hora($solicitudPausa['fecha_solicitud'])) ?>.</div>
+                                    <div>Motivo: <strong><?= esc($solicitudPausa['motivo_nombre'] ?? 'Motivo no disponible') ?></strong></div>
+                                    <?php if (!empty($solicitudPausa['detalle'])): ?>
+                                        <div class="mt-1">Detalle: <?= esc($solicitudPausa['detalle']) ?></div>
                                     <?php endif; ?>
-                                <?php elseif (!empty($motivosEspera)): ?>
-                                    <button type="button" class="btn btn-outline-info btn-sm w-100 fw-semibold" data-bs-toggle="modal" data-bs-target="#modalEspera">
-                                        <i class="bi bi-pause-circle me-1"></i> Poner en espera
+                                </div>
+                                <div class="d-grid gap-2">
+                                    <form action="<?= base_url('/tickets/pausa/aprobar') ?>" method="post">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="id_solicitud" value="<?= (int)$solicitudPausa['id_solicitud'] ?>">
+                                        <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold">
+                                            <i class="bi bi-check2-circle me-1"></i> Aprobar pausa
+                                        </button>
+                                    </form>
+                                    <button type="button" class="btn btn-outline-danger btn-sm w-100 fw-semibold"
+                                            data-bs-toggle="modal" data-bs-target="#modalRechazarPausa">
+                                        <i class="bi bi-x-circle me-1"></i> Rechazar solicitud
                                     </button>
-                                    <div class="small text-muted text-center">La espera no cambia el estado En Proceso; solo registra el tiempo detenido.</div>
+                                </div>
+                            </div>
+                            <?php elseif (!empty($solicitudPausa) && $esTecnicoDuenio): ?>
+                            <div class="mt-3 pt-3 border-top">
+                                <div class="alert alert-info border-0 small mb-0 py-2">
+                                    <div class="fw-bold mb-1"><i class="bi bi-hourglass-split me-1"></i>Pausa solicitada, esperando aprobación.</div>
+                                    <div>Motivo: <strong><?= esc($solicitudPausa['motivo_nombre'] ?? 'Motivo no disponible') ?></strong></div>
+                                    <?php if (!empty($solicitudPausa['detalle'])): ?>
+                                        <div>Detalle: <?= esc($solicitudPausa['detalle']) ?></div>
+                                    <?php endif; ?>
+                                    <div class="text-muted mt-1">Solicitada el <?= esc(fecha_hora($solicitudPausa['fecha_solicitud'])) ?>.</div>
+                                </div>
+                            </div>
+                            <?php endif; ?>
+
+                            <?php if ($puedeReanudar): ?>
+                            <div class="mt-3 pt-3 border-top d-grid gap-2">
+                                <?php if ($esperaEsProveedor): ?>
+                                    <div class="alert alert-info small mb-0 py-2">
+                                        <i class="bi bi-building me-1"></i>
+                                        En espera del proveedor<?= !empty($esperaAbierta['motivo_nombre']) ? ' (' . esc($esperaAbierta['motivo_nombre']) . ')' : '' ?>.
+                                        Cierra el caso con proveedor para reanudar la atención.
+                                    </div>
+                                <?php else: ?>
+                                    <form action="<?= base_url('/tickets/reanudar') ?>" method="post">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="id_ticket" value="<?= (int)$ticket['id_ticket'] ?>">
+                                        <input type="hidden" name="id_espera" value="<?= (int)$esperaAbierta['id_espera'] ?>">
+                                        <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold">
+                                            <i class="bi bi-play-circle me-1"></i> Reanudar atención
+                                        </button>
+                                    </form>
+                                    <div class="small text-muted text-center">
+                                        En espera por «<?= esc($esperaAbierta['motivo_nombre'] ?? 'motivo') ?>» desde <?= esc(fecha_hora($esperaAbierta['fecha_inicio'])) ?>.
+                                    </div>
                                 <?php endif; ?>
+                            </div>
+                            <?php elseif ($puedePausarAdmin): ?>
+                            <div class="mt-3 pt-3 border-top d-grid gap-2">
+                                <button type="button" class="btn btn-outline-info btn-sm w-100 fw-semibold" data-bs-toggle="modal" data-bs-target="#modalEspera">
+                                    <i class="bi bi-pause-circle me-1"></i> Poner en espera
+                                </button>
+                                <div class="small text-muted text-center">La espera no cambia el estado En Proceso; solo registra el tiempo detenido.</div>
+                            </div>
+                            <?php elseif ($puedeSolicitarPausa): ?>
+                            <div class="mt-3 pt-3 border-top d-grid gap-2">
+                                <button type="button" class="btn btn-outline-warning text-dark btn-sm w-100 fw-semibold" data-bs-toggle="modal" data-bs-target="#modalSolicitarPausa">
+                                    <i class="bi bi-pause-circle me-1"></i> Solicitar pausa
+                                </button>
+                                <div class="small text-muted text-center">El administrador debe aprobar la pausa antes de que el ticket quede en espera.</div>
                             </div>
                             <?php endif; ?>
                         </div>
@@ -689,12 +753,20 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
 
 <?= $this->section('modales') ?>
 <?php
-    // Modal para registrar una espera manual (no aplica al caso N4, que se abre solo).
+    // Modal para registrar una espera manual (solo Administrador).
+    // El Técnico ya no pausa directamente: usa "Solicitar pausa".
+    $solicitudPausa = $solicitudPausa ?? null;
     $puedePonerEspera = (int)$ticket['id_estado'] === 2
         && empty($esperaAbierta)
+        && empty($solicitudPausa)
         && !empty($motivosEspera)
-        && ($rol === 'Administrador'
-            || ($rol === 'Técnico' && (int)$ticket['id_tecnico_asignado'] === (int)$id_usuario));
+        && $rol === 'Administrador';
+    $puedeSolicitarPausaModal = (int)$ticket['id_estado'] === 2
+        && empty($esperaAbierta)
+        && empty($solicitudPausa)
+        && !empty($motivosEspera)
+        && $rol === 'Técnico'
+        && (int)$ticket['id_tecnico_asignado'] === (int)$id_usuario;
 ?>
 <?php if ($puedePonerEspera): ?>
 <div class="modal fade" id="modalEspera" tabindex="-1" aria-hidden="true">
@@ -732,6 +804,82 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
                     <button type="submit" class="btn btn-info fw-bold text-dark">Poner en espera</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php if ($puedeSolicitarPausaModal): ?>
+<!-- Modal Solicitar pausa (técnico dueño) -->
+<div class="modal fade" id="modalSolicitarPausa" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="<?= base_url('/tickets/solicitar-pausa') ?>" method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_ticket" value="<?= (int)$ticket['id_ticket'] ?>">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Solicitar pausa del ticket</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        El ticket seguirá <strong>En Proceso</strong> y no se pausará todavía. El administrador debe
+                        aprobar la solicitud para que se abra la espera. Si la política del ticket lo define, el SLA
+                        se extenderá al reanudar.
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold" for="id_motivo_solicitud">Motivo <span class="text-danger">*</span></label>
+                        <select class="form-select" id="id_motivo_solicitud" name="id_motivo" required>
+                            <option value="" selected disabled>Selecciona un motivo...</option>
+                            <?php foreach ($motivosEspera as $motivo): ?>
+                                <option value="<?= (int)$motivo['id_motivo'] ?>"><?= esc($motivo['nombre']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="mb-1">
+                        <label class="form-label small fw-semibold text-muted mb-1">Detalle (opcional)</label>
+                        <textarea class="form-control" name="detalle" rows="2" maxlength="1000"
+                                  placeholder="Ej: se espera la confirmación del usuario para continuar"></textarea>
+                        <div class="form-text">Máximo 1000 caracteres.</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-warning text-dark fw-bold">Solicitar pausa</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php if (!empty($solicitudPausa) && $rol === 'Administrador'): ?>
+<!-- Modal Rechazar solicitud de pausa (Administrador) -->
+<div class="modal fade" id="modalRechazarPausa" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="<?= base_url('/tickets/pausa/rechazar') ?>" method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_solicitud" value="<?= (int)$solicitudPausa['id_solicitud'] ?>">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Rechazar solicitud de pausa</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        Solicitud de <strong><?= esc($solicitudPausa['tecnico_nombre'] ?? 'el técnico') ?></strong>
+                        por «<?= esc($solicitudPausa['motivo_nombre'] ?? 'motivo') ?>».
+                        El ticket seguirá En Proceso y no se abrirá ninguna espera.
+                    </p>
+                    <label class="form-label fw-bold">Motivo del rechazo <span class="text-danger">*</span></label>
+                    <textarea class="form-control" name="motivo_rechazo" rows="3" maxlength="2000" required
+                              placeholder="Ej: el ticket debe continuar en atención activa..."></textarea>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-danger fw-bold">Rechazar solicitud</button>
                 </div>
             </form>
         </div>

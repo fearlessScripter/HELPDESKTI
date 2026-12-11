@@ -21,6 +21,7 @@ $routes->get('/tickets/cola', 'Tickets::cola');
 $routes->get('/tickets/todos', 'Tickets::todos');
 $routes->get('/tickets/mis-tickets', 'Tickets::misTickets');
 $routes->get('/tickets/asignados', 'Tickets::asignados');
+$routes->get('/tickets/pausas-pendientes', 'Tickets::pausasPendientes');
 $routes->get('/tickets/detalles/(:segment)', 'Tickets::detalles/$1');
 $routes->get('/tickets/detalles', 'Tickets::detalles');
 
@@ -35,6 +36,9 @@ $routes->post('/tickets/escalar', 'Tickets::escalar');
 $routes->post('/tickets/escalar-proveedor', 'Tickets::escalarProveedor');
 $routes->post('/tickets/cerrar-proveedor', 'Tickets::cerrarProveedor');
 $routes->post('/tickets/poner-en-espera', 'Tickets::ponerEnEspera');
+$routes->post('/tickets/solicitar-pausa', 'Tickets::solicitarPausa');
+$routes->post('/tickets/pausa/aprobar', 'Tickets::aprobarPausa');
+$routes->post('/tickets/pausa/rechazar', 'Tickets::rechazarPausa');
 $routes->post('/tickets/reanudar', 'Tickets::reanudar');
 $routes->post('/tickets/resolver', 'Tickets::resolver');
 $routes->post('/tickets/cerrar', 'Tickets::cerrar');

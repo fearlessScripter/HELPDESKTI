@@ -55,9 +55,9 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                 <div class="card-body">
                     <h5 class="fw-bold mb-1">Metas y avisos</h5>
                     <p class="text-muted small mb-4">
-                        Estos valores se usan en los reportes y en las alertas automáticas. Los pesos de carga,
-                        la capacidad por nivel y el porcentaje de OLA se mantienen en la configuración técnica
-                        del sistema para no romper la asignación de tickets.
+                        Estos valores se usan en los reportes y en las alertas automáticas. El modelo de soporte
+                        por niveles se muestra más abajo en modo lectura: sus valores técnicos se mantienen en
+                        la configuración del sistema para no romper la asignación de tickets.
                     </p>
                     <form action="<?= base_url('/configuracion/actualizar') ?>" method="post">
                         <?= csrf_field() ?>
@@ -82,6 +82,87 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                             <button type="submit" class="btn btn-primary fw-bold"><i class="bi bi-save me-1"></i> Guardar parámetros</button>
                         </div>
                     </form>
+                </div>
+            </div>
+
+            <?php
+                // Valores de solo lectura del modelo de niveles. Se leen de
+                // Config\Enrutamiento: aquí no se editan ni se cambian sus defaults.
+                $ejemploMinutosSla = 2880; // Prioridad Alta
+                $ejemploOlaN1      = (int)round($ejemploMinutosSla * ($enrutamiento->porcentajeOla(1) / 100));
+                $ejemploHoras      = intdiv($ejemploOlaN1, 60);
+                $ejemploMinutos    = $ejemploOlaN1 % 60;
+            ?>
+            <div class="card border-0 shadow-sm mt-4">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                        <div>
+                            <h5 class="fw-bold mb-1">Modelo de soporte por niveles</h5>
+                            <p class="text-muted small mb-0">
+                                Valores técnicos actuales del sistema. Esta tarjeta es informativa y no se edita desde aquí.
+                            </p>
+                        </div>
+                        <span class="badge bg-secondary align-self-start"><i class="bi bi-lock me-1"></i>Solo lectura</span>
+                    </div>
+
+                    <div class="row g-4">
+                        <div class="col-lg-4">
+                            <h6 class="fw-semibold small text-uppercase text-muted mb-2">Peso de cada prioridad</h6>
+                            <ul class="list-group list-group-flush small">
+                                <?php
+                                    $nombresPrioridad = [4 => 'Urgente', 3 => 'Alta', 2 => 'Media', 1 => 'Baja'];
+                                ?>
+                                <?php foreach ($enrutamiento->pesosPrioridad as $idPrioridad => $peso): ?>
+                                    <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                                        <span><?= esc($nombresPrioridad[(int)$idPrioridad] ?? ('Prioridad ' . (int)$idPrioridad)) ?></span>
+                                        <span class="badge bg-primary"><?= (int)$peso ?></span>
+                                    </li>
+                                <?php endforeach; ?>
+                            </ul>
+                            <div class="small text-muted mt-2">
+                                La carga ponderada suma el peso de los tickets <strong>En Proceso</strong> del técnico.
+                            </div>
+                        </div>
+
+                        <div class="col-lg-4">
+                            <h6 class="fw-semibold small text-uppercase text-muted mb-2">Capacidad por nivel</h6>
+                            <ul class="list-group list-group-flush small">
+                                <?php foreach ([1, 2, 3] as $nivel): ?>
+                                    <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                                        <span>Nivel N<?= $nivel ?></span>
+                                        <span class="badge bg-info text-dark"><?= (int)($enrutamiento->capacidadPorNivel[$nivel] ?? 0) ?> unidades</span>
+                                    </li>
+                                <?php endforeach; ?>
+                            </ul>
+                            <div class="small text-muted mt-2">
+                                <strong>Ocupación</strong> = carga ponderada ÷ capacidad. Se usa la capacidad propia del
+                                técnico; si no tiene, la del nivel.
+                            </div>
+                        </div>
+
+                        <div class="col-lg-4">
+                            <h6 class="fw-semibold small text-uppercase text-muted mb-2">Porcentaje del SLA por nivel (OLA)</h6>
+                            <ul class="list-group list-group-flush small">
+                                <?php foreach ([1, 2, 3] as $nivel): ?>
+                                    <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                                        <span>Nivel N<?= $nivel ?></span>
+                                        <span class="badge bg-warning text-dark"><?= (int)$enrutamiento->porcentajeOla($nivel) ?> %</span>
+                                    </li>
+                                <?php endforeach; ?>
+                            </ul>
+                            <div class="small text-muted mt-2">
+                                <strong>Fórmula:</strong> fecha_inicio + (SLA total × % del nivel), con tope en el
+                                vencimiento del SLA.
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="alert alert-info border-0 small mt-4 mb-0">
+                        <i class="bi bi-lightbulb me-1"></i>
+                        <strong>Ejemplo:</strong> Prioridad Alta (<?= $ejemploMinutosSla ?> min) →
+                        OLA N1 = <?= $ejemploOlaN1 ?> min ≈ <?= $ejemploHoras ?> h <?= $ejemploMinutos ?> min
+                        desde la asignación.
+                    </div>
                 </div>
             </div>
         </div>

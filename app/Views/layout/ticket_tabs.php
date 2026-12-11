@@ -21,6 +21,9 @@ $activeTab = $activeTab ?? 'todos';
     <a href="<?= base_url('/tickets/cola') ?>" class="<?= $activeTab === 'cola' ? 'active' : '' ?>">
         Sin asignar
     </a>
+    <a href="<?= base_url('/tickets/pausas-pendientes') ?>" class="<?= $activeTab === 'pausas' ? 'active' : '' ?>">
+        Pausas pendientes
+    </a>
     <?php endif; ?>
 
     <!-- Todos los roles pueden ver "Mis tickets", o quizás para Solicitante sea la única pestaña -->
