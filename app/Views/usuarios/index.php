@@ -59,6 +59,15 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                     </select>
                 </div>
                 <div class="col-md-3">
+                    <label class="form-label small fw-semibold text-muted mb-1">Empresa</label>
+                    <select name="id_empresa" class="form-select form-select-sm">
+                        <option value="">Todas</option>
+                        <?php foreach ($empresas ?? [] as $emp): ?>
+                            <option value="<?= (int)$emp['id_empresa'] ?>" <?= (int)($filtros['id_empresa'] ?? 0) === (int)$emp['id_empresa'] ? 'selected' : '' ?>><?= esc($emp['nombre']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-md-3">
                     <label class="form-label small fw-semibold text-muted mb-1">Nivel de soporte</label>
                     <select name="nivel" class="form-select form-select-sm">
                         <option value="">Todos</option>
@@ -72,8 +81,19 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                     <select name="id_area" class="form-select form-select-sm">
                         <option value="">Todas</option>
                         <option value="sin" <?= $filtros['id_area'] === 'sin' ? 'selected' : '' ?>>Sin área</option>
-                        <?php foreach ($areas ?? [] as $a): ?>
-                            <option value="<?= esc($a['id_area']) ?>" <?= $filtros['id_area'] === (string)$a['id_area'] ? 'selected' : '' ?>><?= esc($a['nombre']) ?></option>
+                        <?php
+                            $areasPorEmpresa = [];
+                            foreach ($areas ?? [] as $a) {
+                                $grupo = $a['empresa_nombre'] ?? 'HelpDesk TI';
+                                $areasPorEmpresa[$grupo][] = $a;
+                            }
+                        ?>
+                        <?php foreach ($areasPorEmpresa as $grupo => $lista): ?>
+                        <optgroup label="<?= esc($grupo) ?>">
+                            <?php foreach ($lista as $a): ?>
+                                <option value="<?= esc($a['id_area']) ?>" <?= $filtros['id_area'] === (string)$a['id_area'] ? 'selected' : '' ?>><?= esc($a['nombre']) ?></option>
+                            <?php endforeach; ?>
+                        </optgroup>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -103,6 +123,7 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                         <th>Nombre</th>
                         <th>Correo Electrónico</th>
                         <th>Rol del Sistema</th>
+                        <th>Empresa</th>
                         <th class="text-center">Nivel / Carga</th>
                         <th>Área / Departamento</th>
                         <th class="text-center">Estado</th>
@@ -122,6 +143,13 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                                     <span class="badge badge-rol badge-rol-tecnico">Técnico</span>
                                 <?php else: ?>
                                     <span class="badge badge-rol badge-rol-solicitante">Solicitante</span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if (!empty($u['empresa_nombre'])): ?>
+                                    <span class="badge bg-dark"><?= esc($u['empresa_nombre']) ?></span>
+                                <?php else: ?>
+                                    <span class="text-muted small">HelpDesk TI</span>
                                 <?php endif; ?>
                             </td>
                             <td class="text-center">
@@ -166,7 +194,7 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                                         <li>
                                             <button type="button" class="dropdown-item btn-editar" <?= $datos ?>
                                                     data-correo="<?= esc($u['correo']) ?>" data-rol="<?= esc($u['id_rol']) ?>"
-                                                    data-area="<?= esc($u['id_area'] ?? '') ?>" data-yo="<?= $esYo ? '1' : '0' ?>"
+                                                    data-area="<?= esc($u['id_area'] ?? '') ?>" data-empresa="<?= esc($u['id_empresa'] ?? '') ?>" data-yo="<?= $esYo ? '1' : '0' ?>"
                                                     data-nivel="<?= esc($u['nivel_soporte'] ?? 1) ?>"
                                                     data-capacidad="<?= esc($u['capacidad_maxima'] ?? '') ?>"
                                                     data-disponible="<?= esc($u['disponible'] ?? 1) ?>"
@@ -206,7 +234,7 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                         <?php endforeach; ?>
                     <?php else: ?>
                         <tr>
-                            <td colspan="7" class="text-center py-4 text-muted">No se encontraron usuarios con los filtros aplicados.</td>
+                            <td colspan="8" class="text-center py-4 text-muted">No se encontraron usuarios con los filtros aplicados.</td>
                         </tr>
                     <?php endif; ?>
                 </tbody>
@@ -250,15 +278,34 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                             <option value="3">Solicitante</option>
                         </select>
                     </div>
+                    <div class="mb-3">
+                        <label for="nuevoEmpresa" class="form-label fw-semibold">Empresa</label>
+                        <select class="form-select" id="nuevoEmpresa" name="id_empresa">
+                            <option value="">HelpDesk TI (matriz)</option>
+                            <?php foreach ($empresas ?? [] as $emp): ?>
+                                <option value="<?= (int)$emp['id_empresa'] ?>"><?= esc($emp['nombre']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <div class="form-text">Obligatoria para Solicitante. Administrador y Técnico pertenecen a HelpDesk TI.</div>
+                    </div>
                     <div class="mb-4">
                         <label for="nuevoArea" class="form-label fw-semibold">Área / Departamento</label>
                         <select class="form-select" id="nuevoArea" name="id_area">
                             <option value="">Sin área específica</option>
-                            <?php if (!empty($areas)): ?>
-                                <?php foreach ($areas as $a): ?>
+                            <?php
+                                $areasPorEmpresa = [];
+                                foreach ($areas ?? [] as $a) {
+                                    $grupo = $a['empresa_nombre'] ?? 'HelpDesk TI';
+                                    $areasPorEmpresa[$grupo][] = $a;
+                                }
+                            ?>
+                            <?php foreach ($areasPorEmpresa as $grupo => $lista): ?>
+                            <optgroup label="<?= esc($grupo) ?>">
+                                <?php foreach ($lista as $a): ?>
                                     <option value="<?= esc($a['id_area']) ?>"><?= esc($a['nombre']) ?></option>
                                 <?php endforeach; ?>
-                            <?php endif; ?>
+                            </optgroup>
+                            <?php endforeach; ?>
                         </select>
                     </div>
                     <div class="mb-4 d-none" id="nuevoCamposTecnico">
@@ -325,12 +372,33 @@ $this->setVar('topbar', ['pageTitle' => 'Gestión de Accesos']);
                         </select>
                         <div class="form-text d-none" id="editRolAviso">No puedes cambiar tu propio rol.</div>
                     </div>
+                    <div class="mb-3">
+                        <label for="editEmpresa" class="form-label fw-semibold">Empresa</label>
+                        <select class="form-select" id="editEmpresa" name="id_empresa">
+                            <option value="">HelpDesk TI (matriz)</option>
+                            <?php foreach ($empresas ?? [] as $emp): ?>
+                                <option value="<?= (int)$emp['id_empresa'] ?>"><?= esc($emp['nombre']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <div class="form-text">Obligatoria para Solicitante. Administrador y Técnico pertenecen a HelpDesk TI.</div>
+                    </div>
                     <div class="mb-2">
                         <label for="editArea" class="form-label fw-semibold">Área / Departamento</label>
                         <select class="form-select" id="editArea" name="id_area">
                             <option value="">Sin área específica</option>
-                            <?php foreach ($areas ?? [] as $a): ?>
-                                <option value="<?= esc($a['id_area']) ?>"><?= esc($a['nombre']) ?></option>
+                            <?php
+                                $areasPorEmpresa = [];
+                                foreach ($areas ?? [] as $a) {
+                                    $grupo = $a['empresa_nombre'] ?? 'HelpDesk TI';
+                                    $areasPorEmpresa[$grupo][] = $a;
+                                }
+                            ?>
+                            <?php foreach ($areasPorEmpresa as $grupo => $lista): ?>
+                            <optgroup label="<?= esc($grupo) ?>">
+                                <?php foreach ($lista as $a): ?>
+                                    <option value="<?= esc($a['id_area']) ?>"><?= esc($a['nombre']) ?></option>
+                                <?php endforeach; ?>
+                            </optgroup>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -475,6 +543,7 @@ alHacerClic('.btn-editar', function (btn) {
     document.getElementById('editCorreo').value = btn.dataset.correo;
     document.getElementById('editRol').value = btn.dataset.rol;
     document.getElementById('editArea').value = btn.dataset.area;
+    document.getElementById('editEmpresa').value = btn.dataset.empresa || '';
     document.getElementById('editNivel').value = btn.dataset.nivel || '1';
     document.getElementById('editCapacidad').value = btn.dataset.capacidad || '';
     document.getElementById('editDisponible').value = btn.dataset.disponible === '0' ? '0' : '1';

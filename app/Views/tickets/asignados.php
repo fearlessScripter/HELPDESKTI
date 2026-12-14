@@ -25,7 +25,7 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Asignados']);
 
         <!-- BUSCADOR Y FILTROS -->
 
-        <?= view('layout/filtros_tickets', ['campos' => $rol === 'Administrador' ? ['area', 'prioridad', 'nivel', 'tecnico', 'sla', 'fechas'] : ['area', 'prioridad', 'nivel', 'sla', 'fechas'], 'ordenes' => ['sla', 'prioridad', 'recientes', 'antiguos']]) ?>
+        <?= view('layout/filtros_tickets', ['campos' => $rol === 'Administrador' ? ['area', 'empresa', 'prioridad', 'nivel', 'tecnico', 'sla', 'fechas'] : ['area', 'empresa', 'prioridad', 'nivel', 'sla', 'fechas'], 'ordenes' => ['sla', 'prioridad', 'recientes', 'antiguos']]) ?>
 
 
 
@@ -44,6 +44,8 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Asignados']);
                         <th>ID</th>
 
                         <th>Solicitante</th>
+
+                        <th>Empresa</th>
 
                         <th>Asunto</th>
 
@@ -71,6 +73,13 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Asignados']);
                                 </a>
                             </td>
                             <td><?= esc($t['solicitante_nombre']) ?></td>
+                            <td>
+                                <?php if (!empty($t['empresa_nombre'])): ?>
+                                    <span class="badge bg-dark"><?= esc($t['empresa_nombre']) ?></span>
+                                <?php else: ?>
+                                    <span class="text-muted small">—</span>
+                                <?php endif; ?>
+                            </td>
                             <td>
                                 <span class="asunto-resumen" title="<?= esc($t['asunto']) ?>"><?= esc($t['asunto']) ?></span>
                             </td>
@@ -195,7 +204,7 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Asignados']);
                         </tr>
                         <?php endforeach; ?>
                     <?php else: ?>
-                        <?= view('layout/sin_resultados', ['columnas' => 8, 'mensaje' => 'No hay tickets asignados en proceso.']) ?>
+                        <?= view('layout/sin_resultados', ['columnas' => 9, 'mensaje' => 'No hay tickets asignados en proceso.']) ?>
                     <?php endif; ?>
                 </tbody>
             </table>

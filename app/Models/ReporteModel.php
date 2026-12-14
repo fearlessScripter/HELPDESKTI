@@ -45,6 +45,9 @@ class ReporteModel
         if (!empty($f['id_area'])) {
             $b->where('t.id_area_afectada', $f['id_area']);
         }
+        if (!empty($f['id_empresa'])) {
+            $b->where('t.id_empresa', (int)$f['id_empresa']);
+        }
         if (!empty($f['id_tecnico'])) {
             $b->where('t.id_tecnico_asignado', $f['id_tecnico']);
         }
@@ -68,6 +71,9 @@ class ReporteModel
         }
         if (!empty($f['id_area'])) {
             $b->where('t.id_area_afectada', $f['id_area']);
+        }
+        if (!empty($f['id_empresa'])) {
+            $b->where('t.id_empresa', (int)$f['id_empresa']);
         }
         if (!empty($f['id_prioridad'])) {
             $b->where('t.id_prioridad', $f['id_prioridad']);
@@ -381,6 +387,49 @@ class ReporteModel
     }
 
     /**
+     * Tickets y cumplimiento SLA por empresa (incluye empresas sin tickets).
+     */
+    public function porEmpresa(array $f): array
+    {
+        $ahora = $this->db->escape($this->ahora);
+        $b = $this->db->table('tickets t')
+            ->select("t.id_empresa,
+                COUNT(*) AS total,
+                SUM(t.fecha_resolucion IS NOT NULL AND t.fecha_resolucion <= t.fecha_vencimiento_sla) AS sla_ok,
+                SUM(t.fecha_resolucion IS NOT NULL AND t.fecha_resolucion > t.fecha_vencimiento_sla)
+                  + SUM(t.fecha_resolucion IS NULL AND t.fecha_vencimiento_sla < {$ahora}) AS sla_mal", false)
+            ->groupBy('t.id_empresa');
+
+        $conteos = [];
+        foreach ($this->aplicarFiltros($b, $f)->get()->getResultArray() as $fila) {
+            $conteos[(int)$fila['id_empresa']] = $fila;
+        }
+
+        $empresas = $this->db->table('empresas')->orderBy('nombre')->get()->getResultArray();
+        $filas    = [];
+        foreach ($empresas as $emp) {
+            $id      = (int)$emp['id_empresa'];
+            $fila    = $conteos[$id] ?? [];
+            $total   = (int)($fila['total'] ?? 0);
+            $ok      = (int)($fila['sla_ok'] ?? 0);
+            $mal     = (int)($fila['sla_mal'] ?? 0);
+            $evaluad = $ok + $mal;
+
+            $filas[] = [
+                'id_empresa'   => $id,
+                'nombre'       => $emp['nombre'],
+                'total'        => $total,
+                'sla_ok'       => $ok,
+                'sla_mal'      => $mal,
+                'cumplimiento' => $evaluad > 0 ? (int)round($ok / $evaluad * 100) : null,
+            ];
+        }
+
+        usort($filas, static fn ($x, $y) => $y['total'] <=> $x['total']);
+        return $filas;
+    }
+
+    /**
      * Tickets por prioridad (Alta, Media, Baja).
      */
     public function porPrioridad(array $f): array
@@ -409,10 +458,24 @@ class ReporteModel
      */
     private function slaEfectivoPorPrioridad(array $f): array
     {
-        $fecha  = !empty($f['hasta']) ? (string)$f['hasta'] : date('Y-m-d');
-        $idArea = !empty($f['id_area']) ? (int)$f['id_area'] : null;
+        $fecha     = !empty($f['hasta']) ? (string)$f['hasta'] : date('Y-m-d');
+        $idArea    = !empty($f['id_area']) ? (int)$f['id_area'] : null;
+        $idEmpresa = !empty($f['id_empresa']) ? (int)$f['id_empresa'] : null;
 
-        $politica = (new \App\Models\SlaPoliticaModel())->vigenteParaArea($idArea, $fecha);
+        $modelo   = new \App\Models\SlaPoliticaModel();
+        $politica = null;
+
+        if ($idEmpresa !== null) {
+            if ($idArea !== null) {
+                $politica = $modelo->vigenteParaAlcance($idEmpresa, $idArea, $fecha);
+            }
+            if ($politica === null) {
+                $politica = $modelo->vigenteParaAlcance($idEmpresa, null, $fecha);
+            }
+        }
+        if ($politica === null) {
+            $politica = $modelo->vigenteParaAlcance(null, null, $fecha);
+        }
         if ($politica === null) {
             return [];
         }

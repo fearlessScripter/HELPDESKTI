@@ -29,7 +29,10 @@
 </head>
 <body>
 
-<?= view('layout/sidebar', ['active' => $menuActivo ?? 'inicio']) ?>
+<?= view('layout/sidebar', [
+    'active'   => $menuActivo ?? 'inicio',
+    'contacto' => (new \App\Models\ConfiguracionModel())->valor('app.contacto', APP_CONTACTO),
+]) ?>
 
 <div class="main-content">
     <?= view('layout/topbar', $topbar ?? []) ?>

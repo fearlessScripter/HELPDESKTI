@@ -144,8 +144,28 @@ $this->setVar('topbar', [
                         <label class="form-label small fw-semibold text-muted mb-1">Área</label>
                         <select name="id_area" class="form-select form-select-sm">
                             <option value="">Todas</option>
-                            <?php foreach ($areas as $a): ?>
-                                <option value="<?= esc($a['id_area']) ?>" <?= $f['id_area'] === (int)$a['id_area'] ? 'selected' : '' ?>><?= esc($a['nombre']) ?></option>
+                            <?php
+                                $areasPorEmpresa = [];
+                                foreach ($areas as $a) {
+                                    $grupo = $a['empresa_nombre'] ?? 'HelpDesk TI';
+                                    $areasPorEmpresa[$grupo][] = $a;
+                                }
+                            ?>
+                            <?php foreach ($areasPorEmpresa as $grupo => $lista): ?>
+                            <optgroup label="<?= esc($grupo) ?>">
+                                <?php foreach ($lista as $a): ?>
+                                    <option value="<?= esc($a['id_area']) ?>" <?= $f['id_area'] === (int)$a['id_area'] ? 'selected' : '' ?>><?= esc($a['nombre']) ?></option>
+                                <?php endforeach; ?>
+                            </optgroup>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-lg-2 col-md-4">
+                        <label class="form-label small fw-semibold text-muted mb-1">Empresa</label>
+                        <select name="id_empresa" class="form-select form-select-sm">
+                            <option value="">Todas</option>
+                            <?php foreach (($empresas ?? []) as $emp): ?>
+                                <option value="<?= (int)$emp['id_empresa'] ?>" <?= (int)($f['id_empresa'] ?? 0) === (int)$emp['id_empresa'] ? 'selected' : '' ?>><?= esc($emp['nombre']) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -379,6 +399,52 @@ $this->setVar('topbar', [
                     </table>
                 </div>
                 <div class="small text-muted mt-2"><strong>Tiempo de trabajo del técnico:</strong> promedio desde que se le asigna el ticket hasta que registra la solución. (El <em>tiempo total de resolución</em> de arriba cuenta desde la creación del ticket, incluyendo la espera de asignación.)</div>
+            </div>
+        </div>
+
+        <!-- Cumplimiento por empresa -->
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-body">
+                <h5 class="fw-bold mb-1">Cumplimiento por empresa</h5>
+                <p class="small text-muted mb-3">
+                    SLA de resolución por contrato. Un ticket sin resolver cuyo plazo ya venció cuenta como incumplido.
+                </p>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead class="text-muted small">
+                            <tr>
+                                <th>Empresa</th>
+                                <th class="text-center">Tickets</th>
+                                <th class="text-center">Dentro de SLA</th>
+                                <th class="text-center">Fuera de SLA</th>
+                                <th class="text-center">Cumplimiento</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php if (!empty($porEmpresa)): ?>
+                                <?php foreach ($porEmpresa as $pe): ?>
+                                <tr>
+                                    <td class="fw-semibold"><?= esc($pe['nombre']) ?></td>
+                                    <td class="text-center"><?= (int)$pe['total'] ?></td>
+                                    <td class="text-center"><?= (int)$pe['sla_ok'] ?></td>
+                                    <td class="text-center"><?= (int)$pe['sla_mal'] ?></td>
+                                    <td class="text-center">
+                                        <?php if ($pe['cumplimiento'] === null): ?>
+                                            <span class="text-muted">—</span>
+                                        <?php else: ?>
+                                            <span class="badge <?= (int)$pe['cumplimiento'] >= (int)($metaSla ?? 90) ? 'bg-success' : 'bg-danger' ?>">
+                                                <?= (int)$pe['cumplimiento'] ?>%
+                                            </span>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                                <?php endforeach; ?>
+                            <?php else: ?>
+                                <tr><td colspan="5" class="text-center text-muted py-3">No hay empresas configuradas.</td></tr>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
 

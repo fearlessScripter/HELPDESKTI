@@ -33,6 +33,7 @@ $activos = [];
 if (!empty($f['q']))            $activos['q'] = 'Búsqueda: "' . $f['q'] . '"';
 if (!empty($f['id_estado']))    $activos['id_estado'] = 'Estado: ' . $buscarNombre($estados ?? [], 'id_estado', $f['id_estado']);
 if (!empty($f['id_area']))      $activos['id_area'] = 'Área: ' . $buscarNombre($areas ?? [], 'id_area', $f['id_area']);
+if (!empty($f['id_empresa']))   $activos['id_empresa'] = 'Empresa: ' . $buscarNombre($empresas ?? [], 'id_empresa', $f['id_empresa']);
 if (!empty($f['id_prioridad'])) $activos['id_prioridad'] = 'Prioridad: ' . $buscarNombre($prioridades ?? [], 'id_prioridad', $f['id_prioridad']);
 if ($verNivel && !empty($f['nivel'])) $activos['nivel'] = 'Nivel: N' . (int)$f['nivel'];
 if (($f['id_tecnico'] ?? '') === 'sin') {
@@ -104,8 +105,31 @@ $sinParametro = static function (string $param) use ($accion): string {
                     <label class="form-label small fw-semibold text-muted mb-1">Área afectada</label>
                     <select name="id_area" class="form-select form-select-sm">
                         <option value="">Todas</option>
-                        <?php foreach ($areas ?? [] as $a): ?>
-                            <option value="<?= esc($a['id_area']) ?>" <?= (int)($f['id_area'] ?? 0) === (int)$a['id_area'] ? 'selected' : '' ?>><?= esc($a['nombre']) ?></option>
+                        <?php
+                            $areasPorEmpresa = [];
+                            foreach ($areas ?? [] as $a) {
+                                $grupo = $a['empresa_nombre'] ?? 'HelpDesk TI';
+                                $areasPorEmpresa[$grupo][] = $a;
+                            }
+                        ?>
+                        <?php foreach ($areasPorEmpresa as $grupo => $lista): ?>
+                        <optgroup label="<?= esc($grupo) ?>">
+                            <?php foreach ($lista as $a): ?>
+                                <option value="<?= esc($a['id_area']) ?>" <?= (int)($f['id_area'] ?? 0) === (int)$a['id_area'] ? 'selected' : '' ?>><?= esc($a['nombre']) ?></option>
+                            <?php endforeach; ?>
+                        </optgroup>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <?php endif; ?>
+
+                <?php if (in_array('empresa', $campos, true)): ?>
+                <div class="col-md-3 col-sm-6">
+                    <label class="form-label small fw-semibold text-muted mb-1">Empresa</label>
+                    <select name="id_empresa" class="form-select form-select-sm">
+                        <option value="">Todas</option>
+                        <?php foreach ($empresas ?? [] as $emp): ?>
+                            <option value="<?= (int)$emp['id_empresa'] ?>" <?= (int)($f['id_empresa'] ?? 0) === (int)$emp['id_empresa'] ? 'selected' : '' ?>><?= esc($emp['nombre']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>

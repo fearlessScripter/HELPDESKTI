@@ -84,7 +84,7 @@ $active = $active ?? 'inicio';
                 </div>
                 <div class="py-1">
                     <div class="text-muted"><i class="bi bi-envelope me-1"></i> Contáctanos</div>
-                    <a href="mailto:<?= esc(APP_CONTACTO, 'attr') ?>" class="fw-semibold"><?= esc(APP_CONTACTO) ?></a>
+                    <a href="mailto:<?= esc($contacto ?? APP_CONTACTO, 'attr') ?>" class="fw-semibold"><?= esc($contacto ?? APP_CONTACTO) ?></a>
                 </div>
             </div>
             <div class="px-3 pt-2 border-top small text-muted">

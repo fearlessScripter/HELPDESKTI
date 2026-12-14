@@ -84,5 +84,5 @@ defined('EXIT__AUTO_MAX')      || define('EXIT__AUTO_MAX', 125);    // highest a
  | --------------------------------------------------------------------------
  */
 defined('APP_NOMBRE')   || define('APP_NOMBRE', 'HelpDesk TI');
-defined('APP_VERSION')  || define('APP_VERSION', '1.0.0');
+defined('APP_VERSION')  || define('APP_VERSION', '5.6.0');
 defined('APP_CONTACTO') || define('APP_CONTACTO', 'correodeejemplo@gmail.com');

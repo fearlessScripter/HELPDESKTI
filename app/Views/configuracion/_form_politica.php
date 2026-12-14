@@ -15,10 +15,13 @@
 $esEdicion   = $politica !== null;
 $idPrefijo   = $idPrefijo ?? 'politica';
 $idArea      = $esEdicion && $politica['id_area'] !== null ? (int)$politica['id_area'] : '';
+$idEmpresa   = $esEdicion && ($politica['id_empresa'] ?? null) !== null ? (int)$politica['id_empresa'] : '';
+$empresas    = $empresas ?? [];
 $reglas      = $esEdicion ? ($politica['reglas'] ?? []) : [];
 $vigenteDesde = $esEdicion ? ($politica['vigente_desde'] ?? '') : date('Y-m-d');
 $vigenteHasta = $esEdicion ? ($politica['vigente_hasta'] ?? '') : '';
 $activo       = $esEdicion ? (int)$politica['activo'] === 1 : true;
+$pausarSla    = $esEdicion ? (int)($politica['pausar_en_espera'] ?? 0) === 1 : false;
 ?>
 <div class="alert alert-info d-flex gap-2 py-2 small">
     <i class="bi bi-info-circle-fill"></i>
@@ -27,22 +30,54 @@ $activo       = $esEdicion ? (int)$politica['activo'] === 1 : true;
     </div>
 </div>
 <div class="row g-3">
-    <div class="col-md-8">
+    <div class="col-md-6">
         <label class="form-label fw-semibold" for="<?= esc($idPrefijo) ?>_nombre">Nombre <span class="text-danger">*</span></label>
         <input type="text" class="form-control" id="<?= esc($idPrefijo) ?>_nombre" name="nombre"
                maxlength="100" required placeholder="Ej: SLA Mesa de Ayuda - 2026"
                value="<?= $esEdicion ? esc($politica['nombre']) : '' ?>">
     </div>
-    <div class="col-md-4">
+
+    <div class="col-md-3">
+        <label class="form-label fw-semibold" for="<?= esc($idPrefijo) ?>_empresa">Empresa</label>
+        <select class="form-select" id="<?= esc($idPrefijo) ?>_empresa" name="id_empresa"
+                <?= $esEdicion ? 'disabled' : '' ?>>
+            <option value="">Matriz (respaldo general)</option>
+            <?php foreach ($empresas as $emp): ?>
+                <option value="<?= (int)$emp['id_empresa'] ?>"
+                    <?= $idEmpresa !== '' && (int)$emp['id_empresa'] === $idEmpresa ? 'selected' : '' ?>>
+                    <?= esc($emp['nombre']) ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+        <?php if ($esEdicion): ?>
+            <input type="hidden" name="id_empresa" value="<?= esc($idEmpresa) ?>">
+            <div class="form-text text-warning"><i class="bi bi-lock me-1"></i>El alcance no se cambia.</div>
+        <?php else: ?>
+            <div class="form-text">Vacío = respaldo general de la matriz.</div>
+        <?php endif; ?>
+    </div>
+
+    <div class="col-md-3">
         <label class="form-label fw-semibold" for="<?= esc($idPrefijo) ?>_area">Alcance</label>
         <select class="form-select" id="<?= esc($idPrefijo) ?>_area" name="id_area"
                 <?= $esEdicion ? 'disabled' : '' ?>>
             <option value="">General (todas las áreas)</option>
-            <?php foreach ($areas as $area): ?>
-                <option value="<?= (int)$area['id_area'] ?>"
-                    <?= $idArea !== '' && (int)$area['id_area'] === $idArea ? 'selected' : '' ?>>
-                    <?= esc($area['nombre']) ?><?= ($area['estado'] ?? 'activo') !== 'activo' ? ' (inactiva)' : '' ?>
-                </option>
+            <?php
+                $areasPorEmpresa = [];
+                foreach ($areas as $area) {
+                    $grupo = $area['empresa_nombre'] ?? 'HelpDesk TI';
+                    $areasPorEmpresa[$grupo][] = $area;
+                }
+            ?>
+            <?php foreach ($areasPorEmpresa as $grupo => $lista): ?>
+            <optgroup label="<?= esc($grupo) ?>">
+                <?php foreach ($lista as $area): ?>
+                    <option value="<?= (int)$area['id_area'] ?>"
+                        <?= $idArea !== '' && (int)$area['id_area'] === $idArea ? 'selected' : '' ?>>
+                        <?= esc($area['nombre']) ?>
+                    </option>
+                <?php endforeach; ?>
+            </optgroup>
             <?php endforeach; ?>
         </select>
         <?php if ($esEdicion): ?>
@@ -75,6 +110,18 @@ $activo       = $esEdicion ? (int)$politica['activo'] === 1 : true;
                 <label class="form-check-label fw-semibold" for="<?= esc($idPrefijo) ?>_activo">Activa</label>
             </div>
         </div>
+    </div>
+</div>
+
+<div class="row g-3 mt-0">
+    <div class="col-12">
+        <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" role="switch"
+                   id="<?= esc($idPrefijo) ?>_pausar_sla" name="pausar_en_espera" value="1"
+                   <?= $pausarSla ? 'checked' : '' ?>>
+            <label class="form-check-label fw-semibold" for="<?= esc($idPrefijo) ?>_pausar_sla">Pausar SLA/OLA en espera</label>
+        </div>
+        <div class="form-text">Si se activa, al reanudar una pausa aprobada se suman los minutos de espera al vencimiento del SLA y del OLA. Desactivado: la pausa solo queda como trazabilidad.</div>
     </div>
 </div>
 
@@ -139,8 +186,9 @@ $campoTiempo = static function (
     <span class="badge bg-primary me-1">1</span>SLA del ticket
 </h6>
 <p class="text-muted small mb-2">
-    Plazo global desde la creación hasta la solución. Corre 24/7 y no se pausa por esperas ni por cambios de nivel.
-    La respuesta se mide hasta la primera asignación y debe ser menor que la resolución.
+    Plazo global desde la creación hasta la solución. La respuesta se mide hasta la primera asignación
+    y debe ser menor que la resolución. Si la política permite pausar, las esperas aprobadas detienen
+    este plazo; si no, la pausa es solo trazabilidad.
 </p>
 
 <div class="table-responsive">

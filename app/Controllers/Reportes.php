@@ -43,6 +43,7 @@ class Reportes extends BaseController
             'desde'        => $desde,
             'hasta'        => $hasta,
             'id_area'      => (int)$this->request->getGet('id_area'),
+            'id_empresa'   => (int)$this->request->getGet('id_empresa'),
             'id_tecnico'   => (int)$this->request->getGet('id_tecnico'),
             'id_prioridad' => (int)$this->request->getGet('id_prioridad'),
         ];
@@ -73,6 +74,7 @@ class Reportes extends BaseController
         if ($f['desde'])        $q->where('tickets.fecha_creacion >=', $f['desde'] . ' 00:00:00');
         if ($f['hasta'])        $q->where('tickets.fecha_creacion <=', $f['hasta'] . ' 23:59:59');
         if ($f['id_area'])      $q->where('tickets.id_area_afectada', $f['id_area']);
+        if ($f['id_empresa'])   $q->where('tickets.id_empresa', $f['id_empresa']);
         if ($f['id_tecnico'])   $q->where('tickets.id_tecnico_asignado', $f['id_tecnico']);
         if ($f['id_prioridad']) $q->where('tickets.id_prioridad', $f['id_prioridad']);
         return $q;
@@ -113,6 +115,7 @@ class Reportes extends BaseController
             'creadosAnterior' => $anterior ? $reporte->contarCreados($anterior) : null,
             'periodoAnterior' => $anterior,
             'porArea'         => $reporte->porArea($filtros),
+            'porEmpresa'      => $reporte->porEmpresa($filtros),
             'porPrioridad'    => $reporte->porPrioridad($filtros),
             'porNivel'        => $reporte->porNivel($filtros),
             'olaNivel'        => $reporte->olaPorNivel($filtros),
@@ -129,6 +132,7 @@ class Reportes extends BaseController
             'maxAuditoriaImpresion' => self::MAX_AUDITORIA_IMPRESION,
             'pager'           => $ticketModel->pager,
             'areas'           => (new AreaModel())->getActivas(),
+            'empresas'        => (new \App\Models\EmpresaModel())->getTodas(),
             'tecnicos'        => (new UsuarioModel())->where('id_rol', 2)->orderBy('nombre_completo')->findAll(),
             'prioridades'     => (new PrioridadModel())->orderBy('id_prioridad', 'DESC')->findAll(),
         ];

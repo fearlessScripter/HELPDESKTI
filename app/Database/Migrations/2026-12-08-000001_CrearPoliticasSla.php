@@ -135,7 +135,7 @@ class CrearPoliticasSla extends Migration
         //    de prioridades. En una instalación nueva las reglas se crean en
         //    InitialSeeder, después de insertar las prioridades.
         $this->db->table('sla_politicas')->insert([
-            'nombre'              => 'Acuerdo general (heredado)',
+            'nombre'              => 'Respaldo general (matriz)',
             'id_area'             => null,
             'vigente_desde'       => '2000-01-01',
             'vigente_hasta'       => null,

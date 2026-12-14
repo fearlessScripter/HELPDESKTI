@@ -25,7 +25,7 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
 
         <!-- BUSCADOR Y FILTROS -->
 
-        <?= view('layout/filtros_tickets', ['campos' => ['estado', 'area', 'prioridad', 'nivel', 'tecnico', 'tecnico_sin', 'sla', 'fechas']]) ?>
+        <?= view('layout/filtros_tickets', ['campos' => ['estado', 'area', 'empresa', 'prioridad', 'nivel', 'tecnico', 'tecnico_sin', 'sla', 'fechas']]) ?>
 
 
 
@@ -40,6 +40,7 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                     <tr>
                         <th>ID Ticket</th>
                         <th>Solicitante</th>
+                        <th>Empresa</th>
                         <th>Asunto</th>
                         <th>Área</th>
                         <th class="text-center">Nivel</th>
@@ -59,6 +60,13 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                                 </a>
                             </td>
                             <td><?= esc($t['solicitante_nombre']) ?></td>
+                            <td>
+                                <?php if (!empty($t['empresa_nombre'])): ?>
+                                    <span class="badge bg-dark"><?= esc($t['empresa_nombre']) ?></span>
+                                <?php else: ?>
+                                    <span class="text-muted small">—</span>
+                                <?php endif; ?>
+                            </td>
                             <td>
                                 <span class="asunto-resumen" title="<?= esc($t['asunto']) ?>"><?= esc($t['asunto']) ?></span>
                             </td>
@@ -245,7 +253,7 @@ $this->setVar('topbar', ['pageTitle' => 'Inicio (Todos los Tickets)']);
                         </tr>
                         <?php endforeach; ?>
                     <?php else: ?>
-                        <?= view('layout/sin_resultados', ['columnas' => 9, 'mensaje' => 'No hay tickets registrados en el sistema.']) ?>
+                        <?= view('layout/sin_resultados', ['columnas' => 10, 'mensaje' => 'No hay tickets registrados en el sistema.']) ?>
                     <?php endif; ?>
                 </tbody>
             </table>

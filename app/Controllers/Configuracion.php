@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Models\AreaModel;
 use App\Models\ConfiguracionHistorialModel;
 use App\Models\ConfiguracionModel;
+use App\Models\EmpresaModel;
 use App\Models\MotivoEsperaModel;
 use App\Models\PrioridadModel;
 use App\Models\SlaPoliticaModel;
@@ -108,22 +109,34 @@ class Configuracion extends BaseController
     }
 
     /**
-     * ¿Queda otra política activa y vigente distinta de la indicada?
-     * Se usa para no dejar el sistema sin ninguna política que aplicar.
+     * ¿Queda otra política activa y vigente del mismo alcance?
+     * Se usa para no dejar un alcance (empresa/área) sin ninguna política.
      */
-    private function hayOtraPoliticaVigente(int $excluirId): bool
+    private function hayOtraPoliticaVigente(int $excluirId, ?int $idEmpresa, ?int $idArea): bool
     {
         $hoy = date('Y-m-d');
 
-        return (new SlaPoliticaModel())
+        $builder = (new SlaPoliticaModel())
             ->where('activo', 1)
             ->where('id_politica !=', $excluirId)
             ->where('vigente_desde <=', $hoy)
             ->groupStart()
                 ->where('vigente_hasta IS NULL', null, false)
                 ->orWhere('vigente_hasta >=', $hoy)
-            ->groupEnd()
-            ->countAllResults() > 0;
+            ->groupEnd();
+
+        if ($idEmpresa !== null) {
+            $builder->where('id_empresa', $idEmpresa);
+        } else {
+            $builder->where('id_empresa IS NULL', null, false);
+        }
+        if ($idArea !== null) {
+            $builder->where('id_area', $idArea);
+        } else {
+            $builder->where('id_area IS NULL', null, false);
+        }
+
+        return $builder->countAllResults() > 0;
     }
 
     /**
@@ -181,7 +194,7 @@ class Configuracion extends BaseController
             return $this->cambiosPolitica(is_array($antes) ? $antes : [], is_array($despues) ? $despues : []);
         }
 
-        if (($entidad === 'area' || $entidad === 'motivo') && (is_array($antes) || is_array($despues))) {
+        if (($entidad === 'area' || $entidad === 'motivo' || $entidad === 'empresa') && (is_array($antes) || is_array($despues))) {
             return $this->cambiosSimples(is_array($antes) ? $antes : [], is_array($despues) ? $despues : []);
         }
 
@@ -246,7 +259,7 @@ class Configuracion extends BaseController
     {
         $ignorar = [
             'id_politica', 'id_area', 'id_motivo', 'id_usuario_creacion',
-            'fecha_creacion', 'fecha_actualizacion', 'es_sistema', 'pausar_en_espera',
+            'fecha_creacion', 'fecha_actualizacion', 'es_sistema',
         ];
 
         $claves = array_unique(array_merge(array_keys($antes), array_keys($despues)));
@@ -295,7 +308,7 @@ class Configuracion extends BaseController
             return (int)$valor === 1 ? 'Sí' : 'No';
         }
         if ($clave === 'estado') {
-            return (string)$valor === 'activo' ? 'Activo' : 'Inactivo';
+            return in_array((string)$valor, ['activo', 'activa'], true) ? 'Activo' : 'Inactivo';
         }
 
         return $this->valorBitacora($valor);
@@ -331,6 +344,7 @@ class Configuracion extends BaseController
     {
         return [
             'nombre'                 => 'Nombre',
+            'nombre_corto'           => 'Nombre corto',
             'puntuacion'             => 'Puntuación',
             'estado'                 => 'Estado',
             'orden'                  => 'Orden',
@@ -365,12 +379,14 @@ class Configuracion extends BaseController
             'rol'        => $session->get('rol'),
             'politicas'  => $lista,
             'prioridades'=> $prioridades,
-            'areas'      => (new AreaModel())->orderBy('nombre', 'ASC')->findAll(),
+            'areas'      => (new AreaModel())->getActivas(),
+            'empresas'   => (new EmpresaModel())->getTodas(),
             'motivos'    => (new MotivoEsperaModel())->getTodos(),
             'metaSla'    => $config->entero('reportes.meta_sla', 90),
             'metaOla'    => $config->entero('reportes.meta_ola', 90),
             'avisoSla'   => $config->entero('sla.aviso_porcentaje', 75),
             'avisoOla'   => $config->entero('ola.aviso_porcentaje', (int)config(Enrutamiento::class)->olaAvisoPorcentaje),
+            'contacto'   => $config->valor('app.contacto', APP_CONTACTO),
             // Tope de horas compartido con el formulario de políticas.
             'maxHoras'   => self::MAX_HORAS,
             // Valores técnicos del modelo de niveles, solo para mostrarlos en modo lectura.
@@ -388,6 +404,7 @@ class Configuracion extends BaseController
         $metaOla  = (int)$this->request->getPost('meta_ola');
         $avisoSla = (int)$this->request->getPost('aviso_sla');
         $avisoOla = (int)$this->request->getPost('aviso_ola');
+        $contacto = trim((string)$this->request->getPost('contacto'));
 
         if ($metaSla < 1 || $metaSla > 100 || $metaOla < 1 || $metaOla > 100) {
             session()->setFlashdata('error', 'Las metas deben estar entre 1 y 100 %.');
@@ -399,6 +416,10 @@ class Configuracion extends BaseController
         }
         if ($avisoOla < 1 || $avisoOla > 99) {
             session()->setFlashdata('error', 'El aviso de OLA debe estar entre 1 y 99 %.');
+            return redirect()->to('/configuracion');
+        }
+        if ($contacto === '' || !filter_var($contacto, FILTER_VALIDATE_EMAIL)) {
+            session()->setFlashdata('error', 'El correo de contacto debe ser una dirección válida.');
             return redirect()->to('/configuracion');
         }
 
@@ -415,6 +436,9 @@ class Configuracion extends BaseController
         $config->actualizarValor('sla.aviso_porcentaje', (string)$avisoSla, 'sla', 'Porcentaje del plazo consumido para avisar "SLA por vencer"');
         $config->actualizarValor('ola.aviso_porcentaje', (string)$avisoOla, 'sla', 'Porcentaje del OLA consumido para avisar "OLA por vencer"');
 
+        $contactoAntes = $config->valor('app.contacto', APP_CONTACTO);
+        $config->actualizarValor('app.contacto', $contacto, 'app', 'Correo de contacto (Acerca de)');
+
         $nuevos = [
             'reportes.meta_sla'       => $metaSla,
             'reportes.meta_ola'       => $metaOla,
@@ -425,6 +449,9 @@ class Configuracion extends BaseController
             if ((int)$antes[$clave] !== (int)$valor) {
                 $this->registrarHistorial('parametro', null, 'editar', $clave, $antes[$clave], $valor, 'Parámetro general');
             }
+        }
+        if ((string)$contactoAntes !== $contacto) {
+            $this->registrarHistorial('parametro', null, 'editar', 'app.contacto', $contactoAntes, $contacto, 'Correo de contacto');
         }
 
         session()->setFlashdata('success', 'Parámetros actualizados correctamente.');
@@ -443,10 +470,13 @@ class Configuracion extends BaseController
         $nombre     = trim((string)$this->request->getPost('nombre'));
         $idAreaRaw  = trim((string)$this->request->getPost('id_area'));
         $idArea     = $idAreaRaw === '' ? null : (int)$idAreaRaw;
+        $idEmpresaRaw = trim((string)$this->request->getPost('id_empresa'));
+        $idEmpresa    = $idEmpresaRaw === '' ? null : (int)$idEmpresaRaw;
         $desde      = $this->fechaPost('vigente_desde');
         $hasta      = $this->fechaPost('vigente_hasta');
         $hastaRaw   = trim((string)$this->request->getPost('vigente_hasta'));
         $activo     = (int)$this->request->getPost('activo') === 1 ? 1 : 0;
+        $pausarSla  = (int)$this->request->getPost('pausar_en_espera') === 1 ? 1 : 0;
         $reglasPost = $this->request->getPost('reglas');
 
         if ($nombre === '' || mb_strlen($nombre) > 100) {
@@ -472,6 +502,13 @@ class Configuracion extends BaseController
                 return redirect()->to('/configuracion');
             }
         }
+        if ($idEmpresa !== null) {
+            $empresa = (new EmpresaModel())->find($idEmpresa);
+            if ($empresa === null || ($empresa['estado'] ?? '') !== 'activa') {
+                session()->setFlashdata('error', 'La empresa seleccionada no existe o está inactiva.');
+                return redirect()->to('/configuracion');
+            }
+        }
 
         // Dos políticas activas del mismo alcance con fechas superpuestas harían
         // ambiguo el SLA del ticket. Se rechaza antes de escribir nada.
@@ -480,10 +517,11 @@ class Configuracion extends BaseController
                 'SELECT nombre FROM sla_politicas
                  WHERE activo = 1 AND id_politica <> ?
                    AND id_area <=> ?
+                   AND id_empresa <=> ?
                    AND (vigente_hasta IS NULL OR vigente_hasta >= ?)
                    AND vigente_desde <= ?
                  LIMIT 1',
-                [$idPolitica, $idArea, $desde, $hasta ?? '9999-12-31']
+                [$idPolitica, $idArea, $idEmpresa, $desde, $hasta ?? '9999-12-31']
             )->getRowArray();
 
             if ($conflicto !== null) {
@@ -504,7 +542,11 @@ class Configuracion extends BaseController
             if ($actualGuard !== null
                 && $this->estaVigente($actualGuard)
                 && !$this->estaVigente($nuevaVigencia)
-                && !$this->hayOtraPoliticaVigente($idPolitica)) {
+                && !$this->hayOtraPoliticaVigente(
+                    $idPolitica,
+                    $actualGuard['id_empresa'] !== null ? (int)$actualGuard['id_empresa'] : null,
+                    $actualGuard['id_area'] !== null ? (int)$actualGuard['id_area'] : null
+                )) {
                 session()->setFlashdata('error', 'No puedes dejar el sistema sin una política vigente. Activa o crea otra antes de desactivar esta o cambiar su vigencia.');
                 return redirect()->to('/configuracion');
             }
@@ -584,9 +626,11 @@ class Configuracion extends BaseController
         $datos  = [
             'nombre'           => $nombre,
             'id_area'          => $idArea,
+            'id_empresa'       => $idEmpresa,
             'vigente_desde'    => $desde,
             'vigente_hasta'    => $hasta,
             'activo'           => $activo,
+            'pausar_en_espera' => $pausarSla,
             'fecha_actualizacion' => date('Y-m-d H:i:s'),
         ];
 
@@ -604,9 +648,10 @@ class Configuracion extends BaseController
                     return redirect()->to('/configuracion');
                 }
 
-                // El alcance (área) no se cambia: los reportes históricos dejarían
-                // de ser confiables si una política cambiara de área.
+                // El alcance (empresa y área) no se cambia: los reportes históricos
+                // dejarían de ser confiables si una política cambiara de alcance.
                 $datos['id_area'] = $actual['id_area'];
+                $datos['id_empresa'] = $actual['id_empresa'];
                 if ($modelo->update($idPolitica, $datos) === false) {
                     throw new \RuntimeException('No se pudo actualizar la política.');
                 }
@@ -669,9 +714,13 @@ class Configuracion extends BaseController
             return redirect()->to('/configuracion');
         }
 
-        // Nunca dejar el sistema sin una política activa y vigente.
-        if ($activo === 0 && $this->estaVigente($actual) && !$this->hayOtraPoliticaVigente($id)) {
-            session()->setFlashdata('error', 'No puedes desactivar la última política vigente. Activa o crea otra antes.');
+        // Nunca dejar un alcance sin una política activa y vigente.
+        if ($activo === 0 && $this->estaVigente($actual) && !$this->hayOtraPoliticaVigente(
+            $id,
+            $actual['id_empresa'] !== null ? (int)$actual['id_empresa'] : null,
+            $actual['id_area'] !== null ? (int)$actual['id_area'] : null
+        )) {
+            session()->setFlashdata('error', 'No puedes desactivar la última política vigente de ese alcance. Activa o crea otra antes.');
             return redirect()->to('/configuracion');
         }
 
@@ -703,6 +752,7 @@ class Configuracion extends BaseController
         $id         = (int)$this->request->getPost('id_area');
         $nombre     = trim((string)$this->request->getPost('nombre'));
         $puntuacion = (int)$this->request->getPost('puntuacion');
+        $idEmpresa  = (int)$this->request->getPost('id_empresa');
         $estado     = (int)$this->request->getPost('activo') === 1 ? 'activo' : 'inactivo';
         $modelo     = new AreaModel();
 
@@ -714,8 +764,12 @@ class Configuracion extends BaseController
             session()->setFlashdata('error', 'La puntuación del área debe estar entre 1 y 3.');
             return redirect()->to('/configuracion#tab-areas');
         }
+        if ($idEmpresa <= 0 || !(new EmpresaModel())->activa($idEmpresa)) {
+            session()->setFlashdata('error', 'Selecciona una empresa activa para el área.');
+            return redirect()->to('/configuracion#tab-areas');
+        }
 
-        $duplicada = $modelo->where('nombre', $nombre)->where('id_area !=', $id)->first();
+        $duplicada = $modelo->where('nombre', $nombre)->where('id_empresa', $idEmpresa)->where('id_area !=', $id)->first();
         if ($duplicada !== null) {
             session()->setFlashdata('error', 'Ya existe un área con ese nombre.');
             return redirect()->to('/configuracion#tab-areas');
@@ -729,14 +783,14 @@ class Configuracion extends BaseController
                 return redirect()->to('/configuracion#tab-areas');
             }
             if ($estado === 'inactivo' && $actual['estado'] === 'activo'
-                && $modelo->where('estado', 'activo')->countAllResults() <= 1) {
-                session()->setFlashdata('error', 'No puedes desactivar la última área activa: los solicitantes no podrían crear tickets.');
+                && $modelo->where('id_empresa', $idEmpresa)->where('estado', 'activo')->countAllResults() <= 1) {
+                session()->setFlashdata('error', 'No puedes desactivar la última área activa de la empresa: sus solicitantes no podrían crear tickets.');
                 return redirect()->to('/configuracion#tab-areas');
             }
             $antesArea = $actual;
-            $modelo->update($id, ['nombre' => $nombre, 'puntuacion' => $puntuacion, 'estado' => $estado]);
+            $modelo->update($id, ['nombre' => $nombre, 'puntuacion' => $puntuacion, 'estado' => $estado, 'id_empresa' => $idEmpresa]);
         } else {
-            $id = (int)$modelo->insert(['nombre' => $nombre, 'puntuacion' => $puntuacion, 'estado' => $estado]);
+            $id = (int)$modelo->insert(['nombre' => $nombre, 'puntuacion' => $puntuacion, 'estado' => $estado, 'id_empresa' => $idEmpresa]);
         }
 
         $this->registrarHistorial(
@@ -787,6 +841,105 @@ class Configuracion extends BaseController
             ? 'Área activada.'
             : 'Área desactivada. Los tickets y políticas históricas se conservan.');
         return redirect()->to('/configuracion#tab-areas');
+    }
+
+    /**
+     * Crea o edita una empresa. No se eliminan: se activan o desactivan.
+     */
+    public function guardarEmpresa()
+    {
+        if ($r = $this->soloAdmin()) return $r;
+
+        $id          = (int)$this->request->getPost('id_empresa');
+        $nombre      = trim((string)$this->request->getPost('nombre'));
+        $nombreCorto = trim((string)$this->request->getPost('nombre_corto'));
+        $estado      = (int)$this->request->getPost('activo') === 1 ? 'activa' : 'inactiva';
+        $modelo      = new EmpresaModel();
+
+        if ($nombre === '' || mb_strlen($nombre) > 150) {
+            session()->setFlashdata('error', 'El nombre de la empresa es obligatorio (máximo 150 caracteres).');
+            return redirect()->to('/configuracion#tab-empresas');
+        }
+        if ($nombreCorto !== '' && mb_strlen($nombreCorto) > 50) {
+            session()->setFlashdata('error', 'El nombre corto puede tener como máximo 50 caracteres.');
+            return redirect()->to('/configuracion#tab-empresas');
+        }
+
+        $duplicada = $modelo->where('nombre', $nombre)->where('id_empresa !=', $id)->first();
+        if ($duplicada !== null) {
+            session()->setFlashdata('error', 'Ya existe una empresa con ese nombre.');
+            return redirect()->to('/configuracion#tab-empresas');
+        }
+
+        $ahora = date('Y-m-d H:i:s');
+        $antes = null;
+
+        if ($id > 0) {
+            $actual = $modelo->find($id);
+            if ($actual === null) {
+                session()->setFlashdata('error', 'La empresa indicada no existe.');
+                return redirect()->to('/configuracion#tab-empresas');
+            }
+            $antes = $actual;
+            $modelo->update($id, [
+                'nombre'              => $nombre,
+                'nombre_corto'        => $nombreCorto !== '' ? $nombreCorto : null,
+                'estado'              => $estado,
+                'fecha_actualizacion' => $ahora,
+            ]);
+        } else {
+            $id = (int)$modelo->insert([
+                'nombre'              => $nombre,
+                'nombre_corto'        => $nombreCorto !== '' ? $nombreCorto : null,
+                'estado'              => $estado,
+                'fecha_creacion'      => $ahora,
+                'fecha_actualizacion' => $ahora,
+            ]);
+        }
+
+        $this->registrarHistorial(
+            'empresa',
+            $id,
+            $antes === null ? 'crear' : 'editar',
+            $antes === null ? null : 'empresa',
+            $antes,
+            $modelo->find($id),
+            $nombre
+        );
+
+        session()->setFlashdata('success', 'Empresa guardada. Los usuarios y tickets nuevos usarán su contrato SLA.');
+        return redirect()->to('/configuracion#tab-empresas');
+    }
+
+    public function estadoEmpresa()
+    {
+        if ($r = $this->soloAdmin()) return $r;
+
+        $id     = (int)$this->request->getPost('id_empresa');
+        $estado = (int)$this->request->getPost('activo') === 1 ? 'activa' : 'inactiva';
+        $modelo = new EmpresaModel();
+        $actual = $modelo->find($id);
+
+        if ($actual === null) {
+            session()->setFlashdata('error', 'La empresa indicada no existe.');
+            return redirect()->to('/configuracion#tab-empresas');
+        }
+
+        $modelo->update($id, ['estado' => $estado, 'fecha_actualizacion' => date('Y-m-d H:i:s')]);
+        $this->registrarHistorial(
+            'empresa',
+            $id,
+            $estado === 'activa' ? 'activar' : 'desactivar',
+            'estado',
+            $actual['estado'],
+            $estado,
+            $actual['nombre'] ?? null
+        );
+
+        session()->setFlashdata('success', $estado === 'activa'
+            ? 'Empresa activada.'
+            : 'Empresa desactivada. No se permitirán nuevos usuarios ni tickets para ella; los existentes siguen su curso.');
+        return redirect()->to('/configuracion#tab-empresas');
     }
 
     public function guardarMotivo()

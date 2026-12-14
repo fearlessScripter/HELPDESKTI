@@ -14,6 +14,7 @@ class UsuarioModel extends Model
     protected $allowedFields = [
         'id_rol',
         'id_area',
+        'id_empresa',
         'nivel_soporte',
         'capacidad_maxima',
         'disponible',
@@ -36,9 +37,10 @@ class UsuarioModel extends Model
      */
     public function validarLogin(string $correo, string $password)
     {
-        $usuario = $this->select('usuarios.*, roles.nombre as rol, areas_departamentos.nombre as area')
+        $usuario = $this->select('usuarios.*, roles.nombre as rol, areas_departamentos.nombre as area, empresas.nombre as empresa')
                         ->join('roles', 'roles.id_rol = usuarios.id_rol')
                         ->join('areas_departamentos', 'areas_departamentos.id_area = usuarios.id_area', 'left')
+                        ->join('empresas', 'empresas.id_empresa = usuarios.id_empresa', 'left')
                         ->where('usuarios.correo', $correo)
                         ->where('usuarios.estado', 'activo')
                         ->first();

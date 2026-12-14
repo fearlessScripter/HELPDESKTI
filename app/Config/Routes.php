@@ -80,3 +80,5 @@ $routes->post('/configuracion/areas/guardar', 'Configuracion::guardarArea');
 $routes->post('/configuracion/areas/estado', 'Configuracion::estadoArea');
 $routes->post('/configuracion/motivos/guardar', 'Configuracion::guardarMotivo');
 $routes->post('/configuracion/motivos/estado', 'Configuracion::estadoMotivo');
+$routes->post('/configuracion/empresas/guardar', 'Configuracion::guardarEmpresa');
+$routes->post('/configuracion/empresas/estado', 'Configuracion::estadoEmpresa');

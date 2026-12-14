@@ -19,6 +19,7 @@ class TicketModel extends Model
         'id_solicitante',
         'id_tecnico_asignado',
         'id_area_afectada',
+        'id_empresa',
         'nivel_impacto',
         'nivel_urgencia',
         'id_prioridad',
@@ -42,6 +43,7 @@ class TicketModel extends Model
         'ola_minutos_n3',
         'sla_aviso_porcentaje',
         'ola_aviso_porcentaje',
+        'pausar_en_espera',
     ];
 
     /**
@@ -129,6 +131,8 @@ class TicketModel extends Model
                 tec.correo as tecnico_correo,
                 tec.disponible as tecnico_disponible,
                 areas_departamentos.nombre as area_nombre,
+                empresas.nombre as empresa_nombre,
+                empresas.nombre_corto as empresa_corto,
                 prioridades.nombre as prioridad_nombre,
                 COALESCE(tickets.sla_minutos_resolucion, prioridades.tiempo_sla_minutos) as sla_minutos,
                 estados_ticket.nombre as estado_nombre
@@ -137,6 +141,7 @@ class TicketModel extends Model
             ->join('roles as rol_sol', 'rol_sol.id_rol = sol.id_rol')
             ->join('usuarios as tec', 'tec.id_usuario = tickets.id_tecnico_asignado', 'left')
             ->join('areas_departamentos', 'areas_departamentos.id_area = tickets.id_area_afectada')
+            ->join('empresas', 'empresas.id_empresa = tickets.id_empresa', 'left')
             ->join('prioridades', 'prioridades.id_prioridad = tickets.id_prioridad', 'left')
             ->join('estados_ticket', 'estados_ticket.id_estado = tickets.id_estado');
     }
@@ -238,6 +243,9 @@ class TicketModel extends Model
         }
         if (!empty($f['id_area'])) {
             $this->where('tickets.id_area_afectada', $f['id_area']);
+        }
+        if (!empty($f['id_empresa'])) {
+            $this->where('tickets.id_empresa', (int)$f['id_empresa']);
         }
         if (!empty($f['id_prioridad'])) {
             $this->where('tickets.id_prioridad', $f['id_prioridad']);

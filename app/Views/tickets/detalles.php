@@ -33,7 +33,7 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                         <div class="card-header bg-white pt-4 pb-3 border-bottom text-start">
                             <div class="d-flex justify-content-between align-items-center mb-2">
                                 <h4 class="fw-bold mb-0 asunto-detalle"><?= esc($ticket['asunto']) ?></h4>
-                                <div class="text-end">
+                                <div class="text-end d-flex flex-wrap justify-content-end align-items-center gap-1">
                                     <?php if ($ticket['estado_nombre'] === 'Pendiente'): ?>
                                         <span class="badge bg-danger fs-6">Pendiente</span>
                                     <?php elseif ($ticket['estado_nombre'] === 'En Proceso'): ?>
@@ -45,12 +45,28 @@ $this->setVar('topbar', ['pageTitle' => 'Detalles del Ticket #' . esc($ticket['c
                                     <?php endif; ?>
                                     <?php if (!empty($esperaAbierta)): ?>
                                         <span class="badge bg-info text-dark fs-6 ms-1" title="<?= esc($esperaAbierta['motivo_nombre'] ?? 'Espera') ?>">
-                                            <i class="bi bi-pause-circle me-1"></i>En espera
+                                            <i class="bi bi-pause-circle me-1"></i><?= ((int)($esperaAbierta['es_sistema'] ?? 0) === 1) ? 'Espera del proveedor' : 'En espera' ?>
                                         </span>
                                     <?php endif; ?>
                                     <?php if (!empty($solicitudPausa) && ($rol ?? '') !== 'Solicitante'): ?>
                                         <span class="badge bg-warning text-dark fs-6 ms-1">
                                             <i class="bi bi-hourglass-split me-1"></i>Pausa solicitada
+                                        </span>
+                                    <?php endif; ?>
+                                    <?php
+                                        $proveedorAbierto = false;
+                                        foreach ($proveedores ?? [] as $prov) {
+                                            if (($prov['estado'] ?? '') === 'abierto') { $proveedorAbierto = true; break; }
+                                        }
+                                    ?>
+                                    <?php if ($proveedorAbierto && ($rol ?? '') !== 'Solicitante'): ?>
+                                        <span class="badge bg-secondary fs-6 ms-1">
+                                            <i class="bi bi-truck me-1"></i>Con proveedor
+                                        </span>
+                                    <?php endif; ?>
+                                    <?php if (!empty($ticket['empresa_nombre'])): ?>
+                                        <span class="badge bg-dark fs-6 ms-1">
+                                            <i class="bi bi-building me-1"></i><?= esc($ticket['empresa_nombre']) ?>
                                         </span>
                                     <?php endif; ?>
                                 </div>

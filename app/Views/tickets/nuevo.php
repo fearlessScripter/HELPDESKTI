@@ -31,8 +31,19 @@ $this->setVar('topbar', ['pageTitle' => 'Nuevo Ticket']);
                                     <select class="form-select" id="id_area_afectada" name="id_area_afectada" required>
                                         <option value="" selected disabled>Selecciona el servicio o sistema...</option>
                                         <?php if (!empty($areas)): ?>
-                                            <?php foreach ($areas as $area): ?>
-                                                <option value="<?= esc($area['id_area']) ?>"><?= esc($area['nombre']) ?></option>
+                                            <?php
+                                                $areasPorEmpresa = [];
+                                                foreach ($areas as $area) {
+                                                    $grupo = $area['empresa_nombre'] ?? 'HelpDesk TI';
+                                                    $areasPorEmpresa[$grupo][] = $area;
+                                                }
+                                            ?>
+                                            <?php foreach ($areasPorEmpresa as $grupo => $lista): ?>
+                                            <optgroup label="<?= esc($grupo) ?>">
+                                                <?php foreach ($lista as $area): ?>
+                                                    <option value="<?= esc($area['id_area']) ?>"><?= esc($area['nombre']) ?></option>
+                                                <?php endforeach; ?>
+                                            </optgroup>
                                             <?php endforeach; ?>
                                         <?php else: ?>
                                             <option value="1">Soporte TI (Equipos y Hardware)</option>
@@ -41,6 +52,24 @@ $this->setVar('topbar', ['pageTitle' => 'Nuevo Ticket']);
                                         <?php endif; ?>
                                     </select>
                                 </div>
+
+                                <?php if (($rol ?? '') === 'Solicitante'): ?>
+                                <input type="hidden" name="id_empresa" value="<?= (int)$idEmpresaSesion ?>">
+                                <div class="alert alert-light border small py-2 mb-3">
+                                    <i class="bi bi-building me-1"></i> Empresa:
+                                    <strong><?= esc($empresa ?? '') ?></strong>
+                                </div>
+                                <?php else: ?>
+                                <div class="mb-3">
+                                    <label class="form-label fw-bold" for="id_empresa">Empresa <span class="text-danger">*</span></label>
+                                    <select class="form-select" id="id_empresa" name="id_empresa" required>
+                                        <option value="" selected disabled>Selecciona la empresa...</option>
+                                        <?php foreach ($empresas ?? [] as $emp): ?>
+                                            <option value="<?= (int)$emp['id_empresa'] ?>"><?= esc($emp['nombre']) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                                <?php endif; ?>
 
                                 <div class="mb-3">
                                     <label class="form-label fw-bold" for="asunto">Asunto breve <span class="text-danger">*</span></label>

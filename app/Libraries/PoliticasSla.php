@@ -37,45 +37,70 @@ class PoliticasSla
     }
 
     /**
-     * @return array{id_politica:?int, id_area:?int, politica_nombre:string,
+     * Resuelve la política aplicable a un ticket.
+     *
+     * Orden multiempresa:
+     *  1. Empresa + área.
+     *  2. Empresa (general de la empresa).
+     *  3. Respaldo general de la matriz (empresa NULL, área NULL).
+     *  4. Catálogo heredado de prioridades.
+     *
+     * @return array{id_politica:?int, id_area:?int, id_empresa:?int, politica_nombre:string,
      *               minutos_respuesta:int, minutos_resolucion:int,
      *               ola_minutos_n1:?int, ola_minutos_n2:?int, ola_minutos_n3:?int,
      *               pausar_en_espera:bool, origen:string}
      */
-    public function resolver(int $idArea, int $idPrioridad, ?string $fecha = null): array
+    public function resolver(int $idEmpresa, int $idArea, int $idPrioridad, ?string $fecha = null): array
     {
-        $fecha    = $fecha ?: date('Y-m-d H:i:s');
-        $dia      = substr($fecha, 0, 10);
-        $politica = $this->politicas->vigenteParaArea($idArea, $dia);
+        $fecha     = $fecha ?: date('Y-m-d H:i:s');
+        $dia       = substr($fecha, 0, 10);
+        $idEmpresa = $idEmpresa > 0 ? $idEmpresa : null;
+        $idArea    = $idArea > 0 ? $idArea : null;
 
-        if ($politica !== null) {
+        $candidatas = [];
+        if ($idEmpresa !== null) {
+            if ($idArea !== null) {
+                $candidatas[] = $this->politicas->vigenteParaAlcance($idEmpresa, $idArea, $dia);
+            }
+            $candidatas[] = $this->politicas->vigenteParaAlcance($idEmpresa, null, $dia);
+        }
+        $candidatas[] = $this->politicas->vigenteParaAlcance(null, null, $dia);
+
+        foreach ($candidatas as $politica) {
+            if ($politica === null) {
+                continue;
+            }
+
             $reglas = $this->reglas->porPolitica((int)$politica['id_politica']);
             $regla  = $reglas[$idPrioridad] ?? null;
-
-            if ($regla !== null) {
-                return [
-                    'id_politica'        => (int)$politica['id_politica'],
-                    'id_area'            => $politica['id_area'] !== null ? (int)$politica['id_area'] : null,
-                    'politica_nombre'    => (string)$politica['nombre'],
-                    'minutos_respuesta'  => max(0, (int)$regla['minutos_respuesta']),
-                    'minutos_resolucion' => max(1, (int)$regla['minutos_resolucion']),
-                    'ola_minutos_n1'     => $this->minutosOla($regla['minutos_ola_n1'] ?? null),
-                    'ola_minutos_n2'     => $this->minutosOla($regla['minutos_ola_n2'] ?? null),
-                    'ola_minutos_n3'     => $this->minutosOla($regla['minutos_ola_n3'] ?? null),
-                    'pausar_en_espera'   => false,
-                    'origen'             => 'politica',
-                ];
+            if ($regla === null) {
+                continue;
             }
+
+            return [
+                'id_politica'        => (int)$politica['id_politica'],
+                'id_area'            => $politica['id_area'] !== null ? (int)$politica['id_area'] : null,
+                'id_empresa'         => $politica['id_empresa'] !== null ? (int)$politica['id_empresa'] : null,
+                'politica_nombre'    => (string)$politica['nombre'],
+                'minutos_respuesta'  => max(0, (int)$regla['minutos_respuesta']),
+                'minutos_resolucion' => max(1, (int)$regla['minutos_resolucion']),
+                'ola_minutos_n1'     => $this->minutosOla($regla['minutos_ola_n1'] ?? null),
+                'ola_minutos_n2'     => $this->minutosOla($regla['minutos_ola_n2'] ?? null),
+                'ola_minutos_n3'     => $this->minutosOla($regla['minutos_ola_n3'] ?? null),
+                'pausar_en_espera'   => (int)($politica['pausar_en_espera'] ?? 0) === 1,
+                'origen'             => 'politica',
+            ];
         }
 
-        // Respaldo: catálogo de prioridades (sin pausa por espera si no hay política).
+        // Respaldo: catálogo de prioridades.
         $prioridad = $this->prioridades->find($idPrioridad);
         $minutos   = max(1, (int)($prioridad['tiempo_sla_minutos'] ?? 7200));
 
         return [
-            'id_politica'        => $politica !== null ? (int)$politica['id_politica'] : null,
-            'id_area'            => $politica !== null && $politica['id_area'] !== null ? (int)$politica['id_area'] : null,
-            'politica_nombre'    => $politica !== null ? (string)$politica['nombre'] : 'Catálogo de prioridades (heredado)',
+            'id_politica'        => null,
+            'id_area'            => null,
+            'id_empresa'         => $idEmpresa,
+            'politica_nombre'    => 'Catálogo de prioridades (heredado)',
             'minutos_respuesta'  => max(1, (int)round($minutos * 0.25)),
             'minutos_resolucion' => $minutos,
             'ola_minutos_n1'     => null,

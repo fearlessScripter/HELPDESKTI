@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Models\TicketModel;
 use App\Models\UsuarioModel;
 use App\Models\AreaModel;
+use App\Models\EmpresaModel;
 use App\Models\HistorialTicketModel;
 use App\Models\NotificacionModel;
 use App\Models\BaseConocimientoModel;
@@ -113,6 +114,8 @@ class Tickets extends BaseController
             'id_rol'         => (int)$session->get('id_rol'),
             'correo'         => $session->get('correo'),
             'area'           => $session->get('area'),
+            'id_empresa'     => (int)($session->get('id_empresa') ?? 0),
+            'empresa'        => $session->get('empresa'),
             'notificaciones' => $notificaciones,
             'conteoNoLeidas' => $conteoNoLeidas,
         ];
@@ -173,6 +176,7 @@ class Tickets extends BaseController
             'q'            => trim((string)$this->request->getGet('q')),
             'id_estado'    => (int)$this->request->getGet('id_estado'),
             'id_area'      => (int)$this->request->getGet('id_area'),
+            'id_empresa'   => (int)$this->request->getGet('id_empresa'),
             'id_prioridad' => (int)$this->request->getGet('id_prioridad'),
             'id_tecnico'   => $tecnico === 'sin' ? 'sin' : (int)$tecnico,
             'nivel'        => in_array((int)$this->request->getGet('nivel'), [1, 2, 3], true) ? (int)$this->request->getGet('nivel') : 0,
@@ -203,6 +207,7 @@ class Tickets extends BaseController
         // Para mostrar "sin resultados para la búsqueda" en vez de "no hay tickets"
         $data['hayFiltros']   = (bool)array_filter(array_diff_key($filtros, ['orden' => 1, 'por_pagina' => 1]));
         $data['areas']        = $this->areaModel->getActivas();
+        $data['empresas']     = (new EmpresaModel())->getActivas();
         $data['estados']      = (new EstadoTicketModel())->findAll();
         $data['prioridades']  = (new PrioridadModel())->orderBy('id_prioridad', 'DESC')->findAll();
         $data['tecnicos']     = $this->usuarioModel->getTecnicos();
@@ -223,7 +228,12 @@ class Tickets extends BaseController
         if (!$data) return redirect()->to('/auth');
         if (!$this->puedeCrearTickets($data)) return redirect()->to('/dashboard');
 
-        $data['areas'] = $this->areaModel->getActivas();
+        $data['idEmpresaSesion'] = (int)($data['id_empresa'] ?? 0);
+        // El solicitante solo ve las áreas de su empresa; el admin ve todas (agrupadas).
+        $data['areas'] = ($data['rol'] === 'Solicitante' && $data['idEmpresaSesion'] > 0)
+            ? $this->areaModel->getActivas($data['idEmpresaSesion'])
+            : $this->areaModel->getActivas();
+        $data['empresas'] = (new EmpresaModel())->getActivas();
         // Si viene desde "Problemas frecuentes" (?asunto=...), se precarga el asunto.
         $data['asuntoPrellenado'] = mb_substr(trim((string)$this->request->getGet('asunto')), 0, 200);
         // Token de envío único: identifica ESTE formulario abierto (ver crear())
@@ -271,11 +281,19 @@ class Tickets extends BaseController
             return redirect()->back()->withInput();
         }
 
-        // Validación contra los catálogos: evita que un id inventado llegue al
-        // INSERT y provoque un error de clave foránea (HTTP 500).
+        // Empresa: el solicitante la trae de su cuenta; el staff debe elegirla.
+        $idEmpresa = ($data['rol'] ?? '') === 'Solicitante'
+            ? (int)($data['id_empresa'] ?? 0)
+            : (int)$this->request->getPost('id_empresa');
+        if ($idEmpresa <= 0 || !(new EmpresaModel())->activa($idEmpresa)) {
+            session()->setFlashdata('error', 'Selecciona una empresa activa para registrar el ticket.');
+            return redirect()->back()->withInput();
+        }
+
+        // Validación contra los catálogos: área existente, activa y de la empresa.
         $area = $this->areaModel->where('id_area', $idArea)->where('estado', 'activo')->first();
-        if ($area === null) {
-            session()->setFlashdata('error', 'El área afectada seleccionada no es válida.');
+        if ($area === null || (int)($area['id_empresa'] ?? 0) !== $idEmpresa) {
+            session()->setFlashdata('error', 'El área afectada no es válida para la empresa seleccionada.');
             return redirect()->back()->withInput();
         }
 
@@ -306,7 +324,7 @@ class Tickets extends BaseController
         $ahora = time();
         $now = date('Y-m-d H:i:s', $ahora);
 
-        $politica = $this->politicasSla->resolver($idArea, $idPrioridad, $now);
+        $politica = $this->politicasSla->resolver($idEmpresa, $idArea, $idPrioridad, $now);
         $minutosSla      = $politica['minutos_resolucion'];
         $minutosRespuesta = $politica['minutos_respuesta'];
 
@@ -323,6 +341,7 @@ class Tickets extends BaseController
                 'id_solicitante'        => $data['id_usuario'],
                 'id_tecnico_asignado'   => null,
                 'id_area_afectada'      => $idArea,
+                'id_empresa'            => $idEmpresa,
                 'nivel_impacto'         => $impacto,
                 'nivel_urgencia'        => $urgencia,
                 'id_prioridad'          => $idPrioridad,
@@ -345,6 +364,7 @@ class Tickets extends BaseController
                 'ola_minutos_n3'        => $politica['ola_minutos_n3'] ?? null,
                 'sla_aviso_porcentaje'  => $umbrales['sla'],
                 'ola_aviso_porcentaje'  => $umbrales['ola'],
+                'pausar_en_espera'      => $politica['pausar_en_espera'] ? 1 : 0,
             ]);
         } catch (\Throwable $e) {
             // dos envíos del mismo formulario llegaron a la vez: el índice único de token_envio
@@ -1246,7 +1266,9 @@ class Tickets extends BaseController
                 "El técnico {$data['nombre']} solicitó pausar el ticket por «{$motivo['nombre']}»."
                     . ($detalle !== '' ? " Detalle: {$detalle}." : '')
                     . ' Queda a la espera de la aprobación del administrador. '
-                    . 'La pausa es un control operativo: no detiene el SLA global ni el OLA.'
+                    . ((int)($ticket['pausar_en_espera'] ?? 0) === 1
+                        ? 'Esta política permite pausar el SLA/OLA: el plazo se detendrá al aprobar.'
+                        : 'Esta política no pausa el SLA/OLA: la pausa será solo trazabilidad.')
             );
             if (!$registrada) {
                 throw new \RuntimeException('No se pudo registrar la solicitud en el historial.');
@@ -1352,7 +1374,9 @@ class Tickets extends BaseController
                 'Pausa Aprobada',
                 "El administrador {$data['nombre']} aprobó la pausa solicitada por el técnico. "
                     . "El ticket quedó en espera por «{$nombreMotivo}» y el estado principal sigue siendo En Proceso. "
-                    . 'La pausa es operativa: el SLA global y el OLA por nivel siguen corriendo.'
+                    . ((int)($ticket['pausar_en_espera'] ?? 0) === 1
+                        ? 'Al reanudar se extenderán el SLA y el OLA por el tiempo en espera.'
+                        : 'La pausa es solo trazabilidad: el SLA y el OLA siguen corriendo.')
             );
             if (!$registrada) {
                 throw new \RuntimeException('No se pudo registrar la aprobación en el historial.');
@@ -1483,8 +1507,8 @@ class Tickets extends BaseController
     }
 
     /**
-     * Reanuda el ticket: cierra la espera abierta solo para trazabilidad
-     * operativa. El SLA global y el OLA no se pausan ni se extienden.
+     * Reanuda el ticket: cierra la espera abierta. Si la política del ticket
+     * permite pausar, se extienden el SLA y el OLA; si no, es solo trazabilidad.
      */
     public function reanudar()
     {
@@ -1527,7 +1551,9 @@ class Tickets extends BaseController
             return redirect()->back();
         }
 
-        $textoPlazos = ' El SLA global y el OLA siguieron corriendo: la pausa fue solo operativa.';
+        $textoPlazos = $resultado['aplicado_sla']
+            ? ' Se extendieron el SLA global y el OLA por la pausa.'
+            : ' El SLA global y el OLA siguieron corriendo: la pausa fue solo operativa.';
 
         $this->historialModel->registrarAccion(
             $idTicket,

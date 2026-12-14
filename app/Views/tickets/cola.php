@@ -25,7 +25,7 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Sin Asignar']);
 
         <!-- BUSCADOR Y FILTROS -->
 
-        <?= view('layout/filtros_tickets', ['campos' => ['area', 'prioridad', 'nivel', 'fechas'], 'ordenes' => ['prioridad', 'antiguos', 'recientes']]) ?>
+        <?= view('layout/filtros_tickets', ['campos' => ['area', 'empresa', 'prioridad', 'nivel', 'fechas'], 'ordenes' => ['prioridad', 'antiguos', 'recientes']]) ?>
 
 
         <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
@@ -55,6 +55,8 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Sin Asignar']);
 
                         <th>Solicitante</th>
 
+                        <th>Empresa</th>
+
                         <th>Asunto</th>
 
                         <th>Área Afectada</th>
@@ -81,6 +83,13 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Sin Asignar']);
                             </td>
                             <td>
                                 <?= esc($t['solicitante_nombre']) ?>
+                            </td>
+                            <td>
+                                <?php if (!empty($t['empresa_nombre'])): ?>
+                                    <span class="badge bg-dark"><?= esc($t['empresa_nombre']) ?></span>
+                                <?php else: ?>
+                                    <span class="text-muted small">—</span>
+                                <?php endif; ?>
                             </td>
                             <td>
                                 <span class="asunto-resumen" title="<?= esc($t['asunto']) ?>"><?= esc($t['asunto']) ?></span>
@@ -153,7 +162,7 @@ $this->setVar('topbar', ['pageTitle' => 'Tickets Sin Asignar']);
                         </tr>
                         <?php endforeach; ?>
                     <?php else: ?>
-                        <?= view('layout/sin_resultados', ['columnas' => 7, 'mensaje' => 'No hay tickets pendientes en la cola en este momento.']) ?>
+                        <?= view('layout/sin_resultados', ['columnas' => 8, 'mensaje' => 'No hay tickets pendientes en la cola en este momento.']) ?>
                     <?php endif; ?>
                 </tbody>
 

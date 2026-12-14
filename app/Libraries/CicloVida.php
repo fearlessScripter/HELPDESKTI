@@ -14,8 +14,9 @@ use App\Models\TicketEstadoHistorialModel;
  *  - No se agrega un estado principal "En Espera": la espera es un subregistro
  *    de "En Proceso" para no romper filtros, capacidad, asignación ni reportes.
  *  - Cada transición de estado cierra el segmento abierto y abre el nuevo.
- *  - Al cerrar una espera se calculan sus minutos solo para trazabilidad
- *    operativa. La pausa NO detiene ni extiende el SLA global ni el OLA.
+ *  - Al cerrar una espera se calculan sus minutos. Si el ticket nació con una
+ *    política que permite pausar el SLA/OLA, se extienden sus vencimientos;
+ *    si no, la pausa es solo trazabilidad operativa.
  *  - Los métodos usan la conexión compartida, por lo que pueden ejecutarse
  *    dentro de la transacción del asignador sin abrir una segunda transacción.
  */
@@ -124,7 +125,8 @@ class CicloVida
     }
 
     /**
-     * Cierra una espera. La pausa es solo operativa: no extiende SLA ni OLA.
+     * Cierra una espera. Si el ticket permite pausar su SLA/OLA, suma los
+     * minutos de espera a los vencimientos; si no, queda como trazabilidad.
      *
      * @return array{ok:bool, mensaje:string, minutos:int, aplicado_sla:bool}
      */
@@ -143,9 +145,27 @@ class CicloVida
             return ['ok' => false, 'mensaje' => 'No hay una espera abierta para este ticket.', 'minutos' => 0, 'aplicado_sla' => false];
         }
 
+        $motivoEspera = $this->db->table('ticket_esperas')
+            ->select('motivos_espera.es_sistema')
+            ->join('motivos_espera', 'motivos_espera.id_motivo = ticket_esperas.id_motivo', 'left')
+            ->where('ticket_esperas.id_espera', (int)$espera['id_espera'])
+            ->get()->getRowArray();
+        $esSistema = $motivoEspera !== null && (int)($motivoEspera['es_sistema'] ?? 0) === 1;
+
         $inicio  = strtotime((string)$espera['fecha_inicio']);
         $fin     = strtotime($fecha);
         $minutos = ($inicio !== false && $fin !== false) ? max(0, (int)round(($fin - $inicio) / 60)) : 0;
+
+        $ticket      = $this->db->table('tickets')->where('id_ticket', $idTicket)->get()->getRowArray();
+        $pausaActiva = $ticket !== null && (int)($ticket['pausar_en_espera'] ?? 0) === 1;
+
+        // Solo la pausa manual (solicitada por el técnico) detiene el SLA/OLA.
+        // La espera del proveedor (es_sistema) sigue corriendo los plazos.
+        $aplicadoSla = false;
+        if ($pausaActiva && !$esSistema && $minutos > 0) {
+            $this->extenderPlazosPorPausa($idTicket, $minutos);
+            $aplicadoSla = true;
+        }
 
         $this->db->table('ticket_esperas')
             ->where('id_espera', (int)$espera['id_espera'])
@@ -153,14 +173,14 @@ class CicloVida
                 'fecha_fin'      => $fecha,
                 'minutos'        => $minutos,
                 'id_usuario_fin' => $idUsuario,
-                'aplicado_sla'   => 0,
+                'aplicado_sla'   => $aplicadoSla ? 1 : 0,
             ]);
 
         return [
             'ok'           => true,
-            'mensaje'      => 'Ticket reanudado.',
+            'mensaje'      => $aplicadoSla ? 'Ticket reanudado. Se extendió el SLA/OLA por la pausa.' : 'Ticket reanudado.',
             'minutos'      => $minutos,
-            'aplicado_sla' => false,
+            'aplicado_sla' => $aplicadoSla,
         ];
     }
 
@@ -246,6 +266,30 @@ class CicloVida
     public function registrarAccion(int $idTicket, ?int $idUsuario, string $accion, string $descripcion): void
     {
         $this->historialAcciones->registrarAccion($idTicket, (int)$idUsuario, $accion, $descripcion);
+    }
+
+    /**
+     * Extiende los vencimientos del SLA y del OLA activo por los minutos de
+     * pausa. Solo se invoca cuando la política del ticket permite pausar.
+     */
+    private function extenderPlazosPorPausa(int $idTicket, int $minutos): void
+    {
+        $minutos = max(1, (int)$minutos);
+        $idTicket = (int)$idTicket;
+
+        $this->db->query(
+            'UPDATE tickets
+             SET fecha_vencimiento_sla = IF(fecha_vencimiento_sla IS NULL, NULL, DATE_ADD(fecha_vencimiento_sla, INTERVAL ' . $minutos . ' MINUTE)),
+                 fecha_limite_respuesta = IF(fecha_limite_respuesta IS NULL, NULL, DATE_ADD(fecha_limite_respuesta, INTERVAL ' . $minutos . ' MINUTE))
+             WHERE id_ticket = ' . $idTicket
+        );
+
+        $this->db->query(
+            'UPDATE ticket_nivel_visitas
+             SET fecha_vencimiento_ola = IF(fecha_vencimiento_ola IS NULL, NULL, DATE_ADD(fecha_vencimiento_ola, INTERVAL ' . $minutos . ' MINUTE)),
+                 fecha_vencimiento_ola_teorica = IF(fecha_vencimiento_ola_teorica IS NULL, NULL, DATE_ADD(fecha_vencimiento_ola_teorica, INTERVAL ' . $minutos . ' MINUTE))
+             WHERE id_ticket = ' . $idTicket . ' AND fecha_fin IS NULL'
+        );
     }
 
     private function fecha(?string $fecha): string

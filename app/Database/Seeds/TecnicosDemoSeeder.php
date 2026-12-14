@@ -25,6 +25,10 @@ class TecnicosDemoSeeder extends Seeder
         $now = date('Y-m-d H:i:s');
         $passwordHash = password_hash(self::PASSWORD, PASSWORD_DEFAULT);
 
+        // El personal técnico pertenece a la empresa matriz HelpDesk TI.
+        $matriz = $db->table('empresas')->where('nombre', 'HelpDesk TI')->get()->getRowArray();
+        $idMatriz = $matriz !== null ? (int)$matriz['id_empresa'] : 1;
+
         // correo => [nombre, nivel, capacidad (null = la del nivel), área]
         $tecnicos = [
             'n1.paula@empresa.cl'    => ['Paula Rojas',    1, null, 1],
@@ -41,6 +45,7 @@ class TecnicosDemoSeeder extends Seeder
 
             $db->table('usuarios')->insert([
                 'id_rol'          => 2, // Técnico (el nivel NO es un rol)
+                'id_empresa'      => $idMatriz,
                 'id_area'         => $area,
                 'nivel_soporte'   => $nivel,
                 'capacidad_maxima' => $capacidad,

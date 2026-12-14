@@ -10,7 +10,19 @@ $esEdicion  = $area !== null;
 $idPrefijo  = $idPrefijo ?? 'area';
 $puntuacion = $esEdicion ? (int)($area['puntuacion'] ?? 1) : 1;
 $activo     = $esEdicion ? ($area['estado'] ?? 'activo') === 'activo' : true;
+$idEmpresa  = $esEdicion ? (int)($area['id_empresa'] ?? 0) : 0;
 ?>
+<div class="mb-3">
+    <label class="form-label fw-semibold" for="<?= esc($idPrefijo) ?>_empresa">Empresa <span class="text-danger">*</span></label>
+    <select class="form-select" id="<?= esc($idPrefijo) ?>_empresa" name="id_empresa" required>
+        <option value="" disabled <?= $idEmpresa === 0 ? 'selected' : '' ?>>Selecciona una empresa...</option>
+        <?php foreach ($empresas ?? [] as $emp): ?>
+            <?php if (($emp['estado'] ?? 'activa') !== 'activa' && (int)$emp['id_empresa'] !== $idEmpresa) { continue; } ?>
+            <option value="<?= (int)$emp['id_empresa'] ?>" <?= $idEmpresa === (int)$emp['id_empresa'] ? 'selected' : '' ?>><?= esc($emp['nombre']) ?></option>
+        <?php endforeach; ?>
+    </select>
+</div>
+
 <div class="mb-3">
     <label class="form-label fw-semibold" for="<?= esc($idPrefijo) ?>_nombre">Nombre del área <span class="text-danger">*</span></label>
     <input type="text" class="form-control" id="<?= esc($idPrefijo) ?>_nombre" name="nombre"

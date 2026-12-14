@@ -56,6 +56,8 @@ class Auth extends BaseController
                 'rol'             => $usuario['rol'], // 'Administrador', 'Técnico', 'Solicitante'
                 'id_rol'          => (int)$usuario['id_rol'],
                 'area'            => $usuario['area'] ?? null,
+                'id_empresa'      => (int)($usuario['id_empresa'] ?? 0),
+                'empresa'         => $usuario['empresa'] ?? null,
                 'tema'            => $usuario['tema'] ?? 'claro',
                 'isLoggedIn'      => true,
             ];

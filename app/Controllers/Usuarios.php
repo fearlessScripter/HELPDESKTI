@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Models\UsuarioModel;
 use App\Models\AreaModel;
+use App\Models\EmpresaModel;
 use App\Models\NotificacionModel;
 use App\Models\TicketModel;
 
@@ -43,13 +44,15 @@ class Usuarios extends BaseController
             'id_rol'     => (int)$this->request->getGet('id_rol'),
             'nivel'      => in_array((int)$this->request->getGet('nivel'), [1, 2, 3], true) ? (int)$this->request->getGet('nivel') : 0,
             'id_area'    => (string)$this->request->getGet('id_area'),
+            'id_empresa' => (int)$this->request->getGet('id_empresa'),
             'estado'     => in_array($this->request->getGet('estado'), ['activo', 'inactivo'], true) ? $this->request->getGet('estado') : '',
             'por_pagina' => $this->porPaginaGet(),
         ];
 
-        $query = $this->usuarioModel->select('usuarios.*, roles.nombre as rol_nombre, areas_departamentos.nombre as area_nombre')
+        $query = $this->usuarioModel->select('usuarios.*, roles.nombre as rol_nombre, areas_departamentos.nombre as area_nombre, empresas.nombre as empresa_nombre')
                                     ->join('roles', 'roles.id_rol = usuarios.id_rol')
-                                    ->join('areas_departamentos', 'areas_departamentos.id_area = usuarios.id_area', 'left');
+                                    ->join('areas_departamentos', 'areas_departamentos.id_area = usuarios.id_area', 'left')
+                                    ->join('empresas', 'empresas.id_empresa = usuarios.id_empresa', 'left');
 
         if ($filtros['q'] !== '') {
             aplicar_busqueda($query, $filtros['q'], [
@@ -57,6 +60,7 @@ class Usuarios extends BaseController
                 'usuarios.correo',
                 'roles.nombre',
                 'areas_departamentos.nombre',
+                'empresas.nombre',
             ]);
         }
         if ($filtros['id_rol']) {
@@ -73,6 +77,9 @@ class Usuarios extends BaseController
         if ($filtros['estado'] !== '') {
             $query->where('usuarios.estado', $filtros['estado']);
         }
+        if ($filtros['id_empresa']) {
+            $query->where('usuarios.id_empresa', $filtros['id_empresa']);
+        }
 
         $usuarios = $query->orderBy('usuarios.estado', 'ASC') // activos primero
                           ->orderBy('usuarios.nombre_completo', 'ASC')
@@ -86,6 +93,7 @@ class Usuarios extends BaseController
             'pager'          => $this->usuarioModel->pager,
             'filtros'        => $filtros,
             'areas'          => $this->areaModel->getActivas(),
+            'empresas'       => (new EmpresaModel())->getTodas(),
             'cargas'         => (new TicketModel())->cargaPorTecnico(),
             'enProceso'      => (new TicketModel())->conteoEnProcesoPorTecnico(),
             'capacidadNivel' => config(\Config\Enrutamiento::class)->capacidadPorNivel,
@@ -106,6 +114,7 @@ class Usuarios extends BaseController
         $password       = (string)$this->request->getPost('password');
         $idRol          = (int)$this->request->getPost('id_rol');
         $idArea         = (int)$this->request->getPost('id_area');
+        $idEmpresa      = (int)$this->request->getPost('id_empresa');
         $nivelSoporte   = (int)$this->request->getPost('nivel_soporte');
         $capacidadRaw   = trim((string)$this->request->getPost('capacidad_maxima'));
         $disponible     = (string)$this->request->getPost('disponible') === '0' ? 0 : 1;
@@ -120,9 +129,21 @@ class Usuarios extends BaseController
             return redirect()->back();
         }
 
-        if ($idArea > 0 && db_connect()->table('areas_departamentos')->where('id_area', $idArea)->countAllResults() === 0) {
-            $session->setFlashdata('error', 'El área seleccionada no es válida.');
-            return redirect()->back();
+        if ($idRol === 3) {
+            if ($idEmpresa <= 0 || !(new EmpresaModel())->activa($idEmpresa)) {
+                $session->setFlashdata('error', 'Selecciona una empresa activa para el solicitante.');
+                return redirect()->back();
+            }
+        } else {
+            $idEmpresa = (new EmpresaModel())->idMatriz();
+        }
+
+        if ($idArea > 0) {
+            $areaUsuario = $this->areaModel->where('id_area', $idArea)->where('estado', 'activo')->first();
+            if ($areaUsuario === null || (int)($areaUsuario['id_empresa'] ?? 0) !== $idEmpresa) {
+                $session->setFlashdata('error', 'El área seleccionada no es válida para la empresa del usuario.');
+                return redirect()->back();
+            }
         }
 
         if ($idRol === 2) {
@@ -155,6 +176,7 @@ class Usuarios extends BaseController
         $this->usuarioModel->insert([
             'id_rol'           => $idRol,
             'id_area'          => !empty($idArea) ? $idArea : null,
+            'id_empresa'       => $idEmpresa,
             'nivel_soporte'    => $nivelSoporte,
             'capacidad_maxima' => $capacidadRaw !== '' ? (int)$capacidadRaw : null,
             'disponible'       => $disponible,
@@ -182,6 +204,7 @@ class Usuarios extends BaseController
         $correo         = trim((string)$this->request->getPost('correo'));
         $idRol          = (int)$this->request->getPost('id_rol');
         $idArea         = (int)$this->request->getPost('id_area');
+        $idEmpresa      = (int)$this->request->getPost('id_empresa');
         $nivelSoporte   = (int)$this->request->getPost('nivel_soporte');
         $capacidadRaw   = trim((string)$this->request->getPost('capacidad_maxima'));
         $disponible     = (string)$this->request->getPost('disponible') === '0' ? 0 : 1;
@@ -197,9 +220,21 @@ class Usuarios extends BaseController
             return redirect()->back();
         }
 
-        if ($idArea > 0 && db_connect()->table('areas_departamentos')->where('id_area', $idArea)->countAllResults() === 0) {
-            $session->setFlashdata('error', 'El área seleccionada no es válida.');
-            return redirect()->back();
+        if ($idRol === 3) {
+            if ($idEmpresa <= 0 || !(new EmpresaModel())->activa($idEmpresa)) {
+                $session->setFlashdata('error', 'Selecciona una empresa activa para el solicitante.');
+                return redirect()->back();
+            }
+        } else {
+            $idEmpresa = (new EmpresaModel())->idMatriz();
+        }
+
+        if ($idArea > 0) {
+            $areaUsuario = $this->areaModel->where('id_area', $idArea)->where('estado', 'activo')->first();
+            if ($areaUsuario === null || (int)($areaUsuario['id_empresa'] ?? 0) !== $idEmpresa) {
+                $session->setFlashdata('error', 'El área seleccionada no es válida para la empresa del usuario.');
+                return redirect()->back();
+            }
         }
 
         if ($this->usuarioModel->where('correo', $correo)->where('id_usuario !=', $id)->first()) {
@@ -247,6 +282,7 @@ class Usuarios extends BaseController
             'correo'           => $correo,
             'id_rol'           => $idRol,
             'id_area'          => $idArea ?: null,
+            'id_empresa'       => $idEmpresa,
             'nivel_soporte'    => $nivelSoporte,
             'capacidad_maxima' => $capacidadRaw !== '' ? (int)$capacidadRaw : null,
             'disponible'       => $disponible,

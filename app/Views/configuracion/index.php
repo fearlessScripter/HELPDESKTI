@@ -54,6 +54,11 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                 </button>
             </li>
             <li class="nav-item" role="presentation">
+                <button class="nav-link fw-semibold" id="tab-empresas-btn" data-bs-toggle="tab" data-bs-target="#tab-empresas" type="button" role="tab">
+                    <i class="bi bi-building me-1"></i> Empresas
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
                 <button class="nav-link fw-semibold" id="tab-motivos-btn" data-bs-toggle="tab" data-bs-target="#tab-motivos" type="button" role="tab">
                     <i class="bi bi-hourglass-split me-1"></i> Motivos de espera
                 </button>
@@ -100,6 +105,14 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                 <label class="form-label fw-semibold" for="aviso_ola">Aviso "OLA por vencer" (%)</label>
                                 <input type="number" class="form-control" id="aviso_ola" name="aviso_ola" min="1" max="99" value="<?= (int)$avisoOla ?>" required>
                                 <div class="form-text">Porcentaje del OLA de cada atención antes de avisar.</div>
+                            </div>
+                        </div>
+                        <div class="row g-4 mt-0">
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold" for="contacto">Correo de contacto (Acerca de)</label>
+                                <input type="email" class="form-control" id="contacto" name="contacto" maxlength="150"
+                                       value="<?= esc($contacto) ?>" required>
+                                <div class="form-text">Se muestra en el panel "Acerca de" y en su enlace de contacto.</div>
                             </div>
                         </div>
                         <div class="mt-4">
@@ -206,6 +219,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                 <tr>
                                     <th>Política</th>
                                     <th>Alcance</th>
+                                    <th>Empresa</th>
                                     <th class="text-center">Vigencia</th>
                                     <th class="text-center">Estado</th>
                                     <th class="text-start">Reglas (SLA / OLA por nivel)</th>
@@ -224,6 +238,13 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                     <tr>
                                         <td class="fw-semibold"><?= esc($politica['nombre']) ?></td>
                                         <td><?= esc($nombreAlcance) ?></td>
+                                        <td>
+                                            <?php if (!empty($politica['id_empresa'])): ?>
+                                                <span class="badge bg-dark"><?= esc($politica['empresa_nombre'] ?? ('Empresa #' . (int)$politica['id_empresa'])) ?></span>
+                                            <?php else: ?>
+                                                <span class="badge bg-secondary">Matriz (respaldo)</span>
+                                            <?php endif; ?>
+                                        </td>
                                         <td class="text-center small text-nowrap">
                                             <?= esc(fecha_corta($politica['vigente_desde'])) ?>
                                             <?= !empty($politica['vigente_hasta']) ? ' al ' . esc(fecha_corta($politica['vigente_hasta'])) : ' (sin fin)' ?>
@@ -235,6 +256,9 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                                 <span class="badge bg-success">Vigente</span>
                                             <?php else: ?>
                                                 <span class="badge bg-warning text-dark">Fuera de vigencia</span>
+                                            <?php endif; ?>
+                                            <?php if ((int)($politica['pausar_en_espera'] ?? 0) === 1): ?>
+                                                <div class="mt-1"><span class="badge bg-info text-dark">Pausa SLA</span></div>
                                             <?php endif; ?>
                                         </td>
                                         <td class="small">
@@ -286,7 +310,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                     </tr>
                                     <?php endforeach; ?>
                                 <?php else: ?>
-                                    <tr><td colspan="6" class="text-center text-muted py-4">No hay políticas de SLA/OLA configuradas.</td></tr>
+                                    <tr><td colspan="7" class="text-center text-muted py-4">No hay políticas de SLA/OLA configuradas.</td></tr>
                                 <?php endif; ?>
                             </tbody>
                         </table>
@@ -322,6 +346,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                             <thead class="table-light">
                                 <tr>
                                     <th>Área / Departamento</th>
+                                    <th>Empresa</th>
                                     <th class="text-center">Puntuación</th>
                                     <th class="text-center">Estado</th>
                                     <th class="text-end">Acciones</th>
@@ -337,6 +362,11 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                                     ?>
                                     <tr>
                                         <td class="fw-semibold"><?= esc($area['nombre']) ?></td>
+                                        <td>
+                                            <?= !empty($area['empresa_nombre'])
+                                                ? '<span class="badge bg-dark">' . esc($area['empresa_nombre']) . '</span>'
+                                                : '<span class="text-muted small">HelpDesk TI</span>' ?>
+                                        </td>
                                         <td class="text-center">
                                             <span class="badge <?= $clasePts ?>"><?= $pts ?> / 3</span>
                                             <div class="small text-muted"><?= $pts === 1 ? 'Menor peso' : ($pts === 2 ? 'Peso medio' : 'Mayor peso') ?></div>
@@ -372,6 +402,76 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                         <i class="bi bi-info-circle me-1"></i>
                         Un ticket de un área con puntuación 3 suma 3 puntos; con puntuación 1 suma 1. El SLA final
                         sigue saliendo de la política vigente para la prioridad resultante.
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Empresas ─────────────────────────────────────────────────── -->
+        <div class="tab-pane fade" id="tab-empresas" role="tabpanel">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                        <div>
+                            <h5 class="fw-bold mb-1">Empresas</h5>
+                            <p class="text-muted small mb-0">
+                                Cada empresa puede tener su propio contrato SLA. No se eliminan: se activan o desactivan.
+                            </p>
+                        </div>
+                        <button type="button" class="btn btn-primary fw-bold btn-empresa" data-id="0">
+                            <i class="bi bi-plus-circle me-1"></i> Nueva empresa
+                        </button>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Empresa</th>
+                                    <th>Nombre corto</th>
+                                    <th class="text-center">Estado</th>
+                                    <th class="text-end">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php if (!empty($empresas)): ?>
+                                    <?php foreach ($empresas as $emp): ?>
+                                    <?php $idE = (int)$emp['id_empresa']; $activaE = ($emp['estado'] ?? '') === 'activa'; ?>
+                                    <tr>
+                                        <td class="fw-semibold"><?= esc($emp['nombre']) ?></td>
+                                        <td><?= esc($emp['nombre_corto'] ?? '—') ?></td>
+                                        <td class="text-center">
+                                            <span class="badge <?= $activaE ? 'bg-success' : 'bg-secondary' ?>"><?= $activaE ? 'Activa' : 'Inactiva' ?></span>
+                                        </td>
+                                        <td class="text-end text-nowrap">
+                                            <button type="button" class="btn btn-sm btn-outline-primary btn-empresa"
+                                                    data-id="<?= $idE ?>"
+                                                    data-nombre="<?= esc($emp['nombre']) ?>"
+                                                    data-corto="<?= esc($emp['nombre_corto'] ?? '') ?>"
+                                                    data-activa="<?= $activaE ? '1' : '0' ?>">
+                                                <i class="bi bi-pencil"></i>
+                                            </button>
+                                            <form action="<?= base_url('/configuracion/empresas/estado') ?>" method="post" class="d-inline">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="id_empresa" value="<?= $idE ?>">
+                                                <input type="hidden" name="activo" value="<?= $activaE ? 0 : 1 ?>">
+                                                <button type="submit" class="btn btn-sm <?= $activaE ? 'btn-outline-secondary' : 'btn-outline-success' ?>"
+                                                        title="<?= $activaE ? 'Desactivar' : 'Activar' ?>">
+                                                    <i class="bi <?= $activaE ? 'bi-pause-circle' : 'bi-play-circle' ?>"></i>
+                                                </button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                <?php else: ?>
+                                    <tr><td colspan="5" class="text-center text-muted py-4">No hay empresas configuradas.</td></tr>
+                                <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="small text-muted mt-3">
+                        <i class="bi bi-info-circle me-1"></i>
+                        Una empresa inactiva no permite nuevos usuarios ni tickets; sus tickets existentes siguen su curso.
                     </div>
                 </div>
             </div>
@@ -585,6 +685,40 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
     </div>
 </div>
 
+<!-- Modal Empresa -->
+<div class="modal fade" id="modalEmpresa" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form class="modal-content" action="<?= base_url('/configuracion/empresas/guardar') ?>" method="post">
+            <?= csrf_field() ?>
+            <input type="hidden" name="id_empresa" id="empresaId" value="0">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="empresaTitulo">Nueva empresa</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label fw-semibold" for="empresaNombre">Nombre <span class="text-danger">*</span></label>
+                    <input type="text" class="form-control" id="empresaNombre" name="nombre" maxlength="150" required>
+                </div>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold" for="empresaCorto">Nombre corto</label>
+                        <input type="text" class="form-control" id="empresaCorto" name="nombre_corto" maxlength="50">
+                    </div>
+                </div>
+                <div class="form-check form-switch mt-3">
+                    <input class="form-check-input" type="checkbox" id="empresaActiva" name="activo" value="1" checked>
+                    <label class="form-check-label fw-semibold" for="empresaActiva">Activa</label>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary fw-bold">Guardar empresa</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <!-- Modal Nueva política -->
 <div class="modal fade" id="modalNuevaPolitica" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
@@ -599,6 +733,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                 <?= view('configuracion/_form_politica', [
                     'politica'    => null,
                     'areas'       => $areas,
+                    'empresas'    => $empresas,
                     'prioridades' => $prioridades,
                     'idPrefijo'   => 'nueva',
                     'maxHoras'    => $maxHoras,
@@ -628,6 +763,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                 <?= view('configuracion/_form_politica', [
                     'politica'    => $politica,
                     'areas'       => $areas,
+                    'empresas'    => $empresas,
                     'prioridades' => $prioridades,
                     'idPrefijo'   => 'editar' . $idP,
                     'maxHoras'    => $maxHoras,
@@ -656,6 +792,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                 <div class="modal-body">
                     <?= view('configuracion/_form_area', [
                         'area'      => null,
+                        'empresas'  => $empresas,
                         'idPrefijo' => 'nuevaArea',
                     ]) ?>
                 </div>
@@ -684,6 +821,7 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
                 <div class="modal-body">
                     <?= view('configuracion/_form_area', [
                         'area'      => $area,
+                        'empresas'  => $empresas,
                         'idPrefijo' => 'editarArea' . $idA,
                     ]) ?>
                 </div>
@@ -848,5 +986,20 @@ $this->setVar('topbar', ['pageTitle' => 'Configuración del Sistema']);
         preDespues.textContent = pretty(btn.dataset.despues || '');
     });
 })();
+
+// Empresas: abre el modal de alta/edición y carga sus datos.
+document.addEventListener('click', function (e) {
+    var btn = e.target.closest('.btn-empresa');
+    if (!btn) return;
+
+    var id = btn.dataset.id || '0';
+    document.getElementById('empresaId').value = id;
+    document.getElementById('empresaTitulo').textContent = id === '0' ? 'Nueva empresa' : 'Editar empresa';
+    document.getElementById('empresaNombre').value = btn.dataset.nombre || '';
+    document.getElementById('empresaCorto').value = btn.dataset.corto || '';
+    document.getElementById('empresaActiva').checked = id === '0' ? true : btn.dataset.activa === '1';
+
+    new bootstrap.Modal(document.getElementById('modalEmpresa')).show();
+});
 </script>
 <?= $this->endSection() ?>
